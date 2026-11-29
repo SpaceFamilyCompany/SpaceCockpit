@@ -1,0 +1,7 @@
+package dev.navi.dash;
+
+/** src/dev/navi/dash/LocalConfig.java にコピーして、自分の接続先に書き換える。 */
+class LocalConfig {
+    static final String MUSIC_HOST = "music.example.invalid";
+    static final int MUSIC_PORT = 443;
+}

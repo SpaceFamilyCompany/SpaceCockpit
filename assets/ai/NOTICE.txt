@@ -1,0 +1,3 @@
+EfficientDet-Lite0 (MediaPipe Object Detector, int8): Google, Apache License 2.0
+TensorFlow Lite 2.16.1: The TensorFlow Authors, Apache License 2.0
+https://www.apache.org/licenses/LICENSE-2.0

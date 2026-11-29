@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.navi.dash" android:versionCode="36" android:versionName="0.18.1">
+    <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="31" />
+    <!-- 通信は、天気の取得とスペースミュージックの再生だけに使う。位置情報は速度の表示と曲の選択に使い、
+         天気で「現在地」を選んだときだけ、約10km単位に丸めて送る。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- CarPlay の左下に重ねて表示するため。所長が設定で許可したときだけ使える。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- 映像の表示と録画だけに使う。マイクは使わない。 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+    <application android:label="ダッシュボードOS" android:icon="@mipmap/dash" android:allowBackup="false" android:extractNativeLibs="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity android:name=".MainActivity" android:exported="true"
+            android:resizeableActivity="true" android:launchMode="singleTask"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|uiMode|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- 「ダッシュボード左」の入り口。所長の依頼で、v0.17.1から有効（2026-11-29）。
+             操作は停車中だけ。音声操作などで地図が全画面になったことは検知できない。 -->
+        <activity android:name=".SideActivity" android:exported="true" android:enabled="true"
+            android:label="ダッシュボード左" android:icon="@mipmap/left" android:launchMode="singleTask"
+            android:taskAffinity="dev.navi.dash.side" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- 左下に重ねて表示する間だけ動く。ほかのアプリからは呼べない。 -->
+        <service android:name=".OverlayService" android:exported="false"
+            android:foregroundServiceType="location|mediaPlayback|camera" />
+    </application>
+</manifest>

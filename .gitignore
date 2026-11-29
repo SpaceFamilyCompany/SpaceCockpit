@@ -1,0 +1,37 @@
+# 秘密と、自分の環境だけの設定
+.env
+.env.*
+!.env.example
+*.keystore
+local.properties
+src/dev/navi/dash/LocalConfig.java
+
+# 非公開のアプリ（天ノ音・スペースミュージック）に関係するもの
+assets/amanone/
+assets/music/
+navi-src/
+navi.js
+navi.css
+sync-amanone.sh
+
+# 報告書と学びは、公開するかを所長が決めるまで入れない
+reports/
+learnings.md
+
+# 録画・画面の写真・ビルドしたもの
+*.mp4
+*.png
+*.jpg
+*.apk
+build/
+dist/
+node_modules/
+.astro/
+.gradle/
+__pycache__/
+.venv/
+*.pyc
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
