@@ -29,7 +29,6 @@ class CameraHud extends View {
     }
 
     private static final int CYAN = 0xFF4DF3FF;
-    private static final int PINK = 0xFFFF4FA3;
     /** バイクと自転車の色。信号の色や、進んでよいという意味ではない。 */
     private static final int GREEN = 0xFF5CFF8A;
     /** レーダーの注意（黄）と危険（赤）。距離は目安なので、見た目の補助にとどめる。 */
@@ -138,7 +137,8 @@ class CameraHud extends View {
     }
 
     private static int color(int kind) {
-        return kind == Detection.PERSON ? PINK : kind == Detection.BIKE ? GREEN : CYAN;
+        // 人は、いちばん大事な種類として赤で出す（標識も、読めるようになったら同じ赤にする）。
+        return kind == Detection.PERSON ? RED : kind == Detection.BIKE ? GREEN : CYAN;
     }
 
     /** 見つけた形に合わせた枠。大きい枠が縮んで合い、そのあとは点滅も回転もしない。文字は出さない。 */
