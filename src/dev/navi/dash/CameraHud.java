@@ -59,7 +59,7 @@ class CameraHud extends View {
             counts = new WidgetPlace("counts", 260, 44, WidgetPlace.CENTER, 0, 6),
             stats = new WidgetPlace("stats", 190, 56, WidgetPlace.RIGHT, 0, 0),
             radarPlace = new WidgetPlace("radar", 118, 170, WidgetPlace.LEFT, 0, 48),
-            roundPlace = new WidgetPlace("radarRound", 180, 180, WidgetPlace.LEFT, 0, 48);
+            roundPlace = new WidgetPlace("radarRound", 150, 150, WidgetPlace.RIGHT, 0, 10);
     /** 押したときに先に調べる順（小さいものを先に）。 */
     final WidgetPlace[] widgets = {speed, counts, stats, radarPlace, roundPlace};
     /** 見た目（スキン）。0：標準（四角いレーダー）、1：ゲーム風（丸いレーダー）。所長の希望（2026-12-03）。 */
