@@ -559,6 +559,10 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             }
             @Override public void onTom(android.graphics.Bitmap still) { keepTom(still); }
             @Override public void onDoubleTap() { toggleFull(); }
+            @Override public void onCabinFlip(boolean flip) {
+                prefs.edit().putBoolean(CABIN_FLIP, flip).apply();
+                refreshCabin();
+            }
             @Override public void onView(boolean cabinMain, boolean small) {
                 prefs.edit().putBoolean(CABIN_MAIN, cabinMain)
                         .putBoolean(CABIN_SMALL, small).apply();
@@ -790,7 +794,10 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 boolean on = !prefs.getBoolean(CABIN_FLIP, false);
                 prefs.edit().putBoolean(CABIN_FLIP, on).apply();
                 Health.event("cabin flip " + on);
-                if (pane != null) pane.setCabinFlip(on);
+                if (pane != null) {
+                    pane.stopUpright();
+                    pane.setCabinFlip(on);
+                }
                 refreshCabin();
             }
         });

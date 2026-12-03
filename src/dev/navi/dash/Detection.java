@@ -87,6 +87,13 @@ class Detection {
     }
 
     /** 車内の猫。猫は犬と取り違えられることがあるので、両方を猫とみなして一番点数の高いものを返す。 */
+    /** 見つけた物すべての自信（車内の向きを決めるため）。 */
+    static float[] scores(FloatBuffer rows) {
+        float[] out = new float[Math.max(0, (rows.limit() - rows.position()) / COLUMNS)];
+        for (int i = 0, at = rows.position(); i < out.length; i++, at += COLUMNS) out[i] = rows.get(at + 1);
+        return out;
+    }
+
     static Detection cat(FloatBuffer rows) {
         Detection best = null;
         for (int at = rows.position(); at + COLUMNS <= rows.limit(); at += COLUMNS) {
