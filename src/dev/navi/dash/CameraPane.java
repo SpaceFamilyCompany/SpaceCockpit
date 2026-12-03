@@ -829,6 +829,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         if (target == video) {
             frameW = shownW * scale;
             frameH = shownH * scale;
+            // 距離のものさしは録画全体の割合なので、画面との対応を教える。
+            Radar.view(vw, vh, frameW, frameH);
         }
         if (target == cabin && cabinFlip) m.postRotate(180, cx, cy);
         // 上をそろえて、文字のある下の部分を枠の外に出す。

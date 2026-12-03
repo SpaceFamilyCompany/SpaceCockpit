@@ -1,4 +1,5 @@
 // 録画（drive-yyyyMMdd-HHmmss-SSS.mp4）に、ナビが残した記録（trace-*.txt）の枠とレーダーを重ねた動画を作る。
+// trace は V2.2.3 から録画全体の割合で書く。それより前の trace は画面の割合なので、枠が少し下と横にずれる。
 // 使い方: overlay <録画.mp4> <traceのフォルダ> <出力.mp4>
 import AVFoundation
 import CoreGraphics

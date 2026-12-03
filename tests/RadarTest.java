@@ -26,6 +26,17 @@ public class RadarTest {
         check("となりの車線の15m先は何もなし（追い越されるたびに鳴らない）", Radar.zone(1, 15) == Radar.CLEAR);
         check("遠くは何もなし", Radar.zone(0, 40) == Radar.CLEAR);
         check("LockOnは、回りながら合い、合ったら止まる", LockOn.spin(0) == 45 && LockOn.spin(LockOn.MS) == 0 && LockOn.spin(LockOn.MS * 3) == 0);
+        // 画面は、映像の下8%と横を切って出している（1156×696 の画面に、16:9 の映像を高さ 696/0.92 で）。
+        float vw = 1156, vh = 696, fh = vh / 0.92f, fw = fh * 16 / 9;
+        Radar.view(vw, vh, fw, fh);
+        float frameBottom30 = Radar.HORIZON + Radar.SCALE_M / 30;
+        float viewBottom30 = frameBottom30 * fh / vh;
+        check("画面の割合で渡しても、録画で30mのものは30m", Math.abs(Radar.meters(viewBottom30) - 30) < 0.1f);
+        check("道に重ねる高さは、画面の割合で返す", Math.abs(Radar.rowAt(30) - viewBottom30) < 1e-4);
+        float viewCenter = (Radar.CENTER_X * fw - (fw - vw) / 2) / vw;
+        check("画面の真ん中寄りの自分の車線は、車線0", Math.abs(Radar.lane(viewCenter, viewBottom30)) < 1e-3);
+        check("道に重ねる横の位置も、画面の割合", Math.abs(Radar.xAt(0, 30) - viewCenter) < 1e-4);
+        Radar.resetView();
         System.out.println(n + "項目すべて合格");
     }
 }

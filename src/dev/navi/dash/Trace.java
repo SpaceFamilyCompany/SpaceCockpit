@@ -49,7 +49,7 @@ final class Trace {
             if (b.length() > 0) b.append(';');
             int zone = Radar.zone(t);
             b.append(String.format(Locale.US, "%d,%.3f,%.3f,%.3f,%.3f,%d",
-                    t.kind, t.left, t.top, t.right, t.bottom, zone));
+                    t.kind, Radar.frameX(t.left), Radar.frameY(t.top), Radar.frameX(t.right), Radar.frameY(t.bottom), zone));
         }
         return b.toString();
     }
