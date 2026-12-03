@@ -59,6 +59,7 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams below2 = new LinearLayout.LayoutParams(FILL, WRAP);
         below2.topMargin = dp(12);
         LinearLayout place = box("メニューと車内カメラ");
+        place.addView(choice("単体版の並び", OverlayService.SOLO_SWAP, new String[] {"カメラを右", "カメラを左"}));
         place.addView(choice("メニューの横の位置", OverlayService.MENU_SIDE, new String[] {"右", "左"}));
         place.addView(choice("メニューの縦の位置", OverlayService.MENU_EDGE, new String[] {"下", "上"}));
         place.addView(choice("メニューを8秒でしまう", OverlayService.MENU_HIDE, new String[] {"しまわない", "しまう"}));

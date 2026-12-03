@@ -56,6 +56,16 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private static final int MAP_X = 744, MAP_Y = 12, MAP_W = 1016, MAP_H = 696;
     /** 単体版のカメラの場所（x, y, 幅, 高さ）。左の画面は、その左に上から下まで出す。 */
     static final int[] SOLO_CAMERA = {752, 12, 1156, 696};
+    /** 単体版の並び。0=カメラが右・時計などが左、1=カメラが左・時計などが右。 */
+    static final String SOLO_SWAP = "soloSwap";
+
+    static boolean swapped(SharedPreferences p) { return p.getInt(SOLO_SWAP, 0) == 1; }
+
+    /** 単体版のカメラの場所。入れ替えたときは、左右を映した位置にする。 */
+    static int[] soloCamera(SharedPreferences p) {
+        int[] r = SOLO_CAMERA;
+        return swapped(p) ? new int[] {1920 - r[0] - r[2], r[1], r[2], r[3]} : r;
+    }
     private static final int SOLO_HEIGHT = 720;
     static final String SOLO = "dev.navi.dash.SOLO";
     /** 単体版の土台が見えているか。どちらも画面のスレッドだけで使う。 */
@@ -177,6 +187,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private void applyLayout() {
         boolean solo = state.solo();
         WindowManager.LayoutParams lp = (WindowManager.LayoutParams) root.getLayoutParams();
+        lp.x = solo && swapped(prefs) ? 1920 - WIDTH : 0;
         lp.y = solo ? 0 : TOP;
         lp.height = solo ? SOLO_HEIGHT : HEIGHT;
         // 単体版では、土台の背景をそのまま見せて、境目をなくす。
@@ -215,6 +226,19 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 cabin.setExposure(p.getInt(key, Exposure.DEFAULT));
             }
             if (MENU_SIDE.equals(key) || MENU_EDGE.equals(key) || MENU_HIDE.equals(key)) placeMenu();
+            if (SOLO_SWAP.equals(key) && state.solo()) {
+                Health.event("SOLO swap=" + swapped(p));
+                applyLayout();
+                applyVisibility();
+                if (paneWindow != null && !full) {
+                    int[] r = soloCamera(p);
+                    WindowManager.LayoutParams lp =
+                            (WindowManager.LayoutParams) paneWindow.getLayoutParams();
+                    lp.x = r[0];
+                    lp.y = r[1];
+                    windows.updateViewLayout(paneWindow, lp);
+                }
+            }
             if (CABIN_ORIENT.equals(key)) applyOrient();
             if (CameraHud.KEY.equals(key)) {
                 Health.event("HUD mode=" + CameraHud.mode(p));
@@ -583,7 +607,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (prefs.getInt(CABIN_ORIENT, 0) != 0) pane.stopUpright();
         paneWindow = new OwnLayout(this, touches);
         paneWindow.addView(pane, new LinearLayout.LayoutParams(FILL, FILL));
-        int[] r = state.solo() ? SOLO_CAMERA : new int[] {MAP_X, MAP_Y, MAP_W, MAP_H};
+        int[] r = state.solo() ? soloCamera(prefs) : new int[] {MAP_X, MAP_Y, MAP_W, MAP_H};
         if (state.solo()) {
             pane.setOutlineProvider(new ViewOutlineProvider() {
                 @Override public void getOutline(View v, Outline o) {
@@ -610,7 +634,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private void toggleFull() {
         if (paneWindow == null || !state.solo()) return;
         full = !full;
-        int[] r = full ? new int[] {0, 0, 1920, 720} : SOLO_CAMERA;
+        int[] r = full ? new int[] {0, 0, 1920, 720} : soloCamera(prefs);
         WindowManager.LayoutParams lp = (WindowManager.LayoutParams) paneWindow.getLayoutParams();
         WindowManager.LayoutParams to = params(r[0], r[1], r[2], r[3]);
         lp.x = to.x;

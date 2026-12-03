@@ -51,11 +51,7 @@ public class SoloActivity extends Activity {
         });
         calendar = new CalendarView(this, skin, feed);
         // カメラと同じ場所。カメラを出すと、その後ろに隠れる。
-        int[] r = OverlayService.SOLO_CAMERA;
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(r[2], r[3], Gravity.TOP | Gravity.LEFT);
-        lp.leftMargin = r[0];
-        lp.topMargin = r[1];
-        root.addView(calendar, lp);
+        root.addView(calendar, calendarPlace());
         setContentView(root);
 
         getWindow().setDecorFitsSystemWindows(false);
@@ -67,9 +63,19 @@ public class SoloActivity extends Activity {
         }
     }
 
+    /** カメラと同じ場所（設定で左右を入れ替えたときも合わせる）。 */
+    private FrameLayout.LayoutParams calendarPlace() {
+        int[] r = OverlayService.soloCamera(getSharedPreferences("dash", MODE_PRIVATE));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(r[2], r[3], Gravity.TOP | Gravity.LEFT);
+        lp.leftMargin = r[0];
+        lp.topMargin = r[1];
+        return lp;
+    }
+
     @Override
     protected void onStart() {
         super.onStart();
+        if (calendar != null) calendar.setLayoutParams(calendarPlace());
         if (!Settings.canDrawOverlays(this)) {
             // 許可の案内は、CarPlay版と同じ入り口に任せる。
             startActivity(new Intent(this, SideActivity.class)
