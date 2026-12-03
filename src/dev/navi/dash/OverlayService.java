@@ -497,6 +497,12 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         lp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
         ballText.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                // 単体版で地図などを開いているときは、HUDへ戻るボタンにする。
+                if (state.solo()) {
+                    startActivity(new Intent(OverlayService.this, SoloActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+                    return;
+                }
                 if (menu.getVisibility() == View.VISIBLE) hideMenu();
                 else showMenu();
             }
@@ -610,7 +616,10 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         windows.updateViewLayout(root, lp);
         // 左の画面を開いていても、丸いボタンは右端に残す。隠すのは、通話中やCarPlayを離れたときだけ。
         // 単体版では、同じ操作が左の画面にあるので出さない。
-        ball.setVisibility(mode == PanelState.Mode.HIDDEN || state.solo() ? View.GONE : View.VISIBLE);
+        // 単体版で地図などを開いている間は、HUDへ戻るボタンとして出す。
+        boolean back = state.solo() && mode == PanelState.Mode.HIDDEN;
+        ballText.setText(back ? "HUD" : "DASH");
+        ball.setVisibility(back || (mode != PanelState.Mode.HIDDEN && !state.solo()) ? View.VISIBLE : View.GONE);
         menuLeft.setText(full ? "左をしまう" : "左を開く");
         showCameraButtons();
     }
@@ -929,6 +938,15 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             @Override public void onClick(View v) {
                 boolean on = !prefs.getBoolean(CABIN_FLIP, false);
                 prefs.edit().putInt(CABIN_ORIENT, on ? 2 : 1).apply();
+            }
+        });
+        // 専用機では、地図は Googleマップを使う。HUD へは右下の「HUD」ボタンで戻る。
+        xmb.addAction("⌖", "地図", new Runnable() {
+            @Override public void run() {
+                if (!new Kiosk(OverlayService.this).openMaps()) {
+                    android.widget.Toast.makeText(OverlayService.this, "Googleマップが入っていません",
+                            android.widget.Toast.LENGTH_LONG).show();
+                }
             }
         });
         recordButton = xmb.add("●", "録画", stay, "● 録画")[0];

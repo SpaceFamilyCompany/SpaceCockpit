@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.MotionEvent;
 import android.view.Gravity;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -70,6 +71,36 @@ public class SoloActivity extends Activity {
         lp.leftMargin = r[0];
         lp.topMargin = r[1];
         return lp;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN
+                && CornerTaps.SHARED.down(e.getRawX(), e.getRawY(), e.getEventTime())) {
+            AdminActivity.open(this);
+        }
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 専用機：端末管理者なら、PINを決めてから固定する。固定を外しているときは固定しない。
+        Kiosk kiosk = new Kiosk(this);
+        if (!kiosk.isOwner()) return;
+        kiosk.apply();
+        if (!kiosk.hasPin()) {
+            startActivity(new Intent(this, AdminActivity.class).putExtra(AdminActivity.SETUP, true));
+            return;
+        }
+        if (kiosk.shouldLock() && !Kiosk.locked(this)) {
+            try {
+                startLockTask();
+                Health.event("KIOSK lock");
+            } catch (RuntimeException e) {
+                Health.event("KIOSK lock failed " + e.getClass().getSimpleName());
+            }
+        }
     }
 
     @Override

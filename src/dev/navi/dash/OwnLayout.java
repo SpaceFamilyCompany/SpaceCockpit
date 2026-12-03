@@ -24,7 +24,13 @@ class OwnLayout extends LinearLayout {
             listener.onOutside(e.getDownTime());
             return true;
         }
-        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) listener.onOwnDown(e.getDownTime());
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            listener.onOwnDown(e.getDownTime());
+            // 専用機の管理画面の入り口（左上を3秒以内に7回）。
+            if (CornerTaps.SHARED.down(e.getRawX(), e.getRawY(), e.getEventTime())) {
+                AdminActivity.open(getContext());
+            }
+        }
         return super.dispatchTouchEvent(e);
     }
 }
