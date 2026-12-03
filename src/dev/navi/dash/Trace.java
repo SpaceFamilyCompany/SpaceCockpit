@@ -47,7 +47,7 @@ final class Trace {
         StringBuilder b = new StringBuilder();
         for (Tracker.Track t : tracks) {
             if (b.length() > 0) b.append(';');
-            int zone = Radar.zone(Radar.angle((t.left + t.right) / 2), Radar.range(t.bottom));
+            int zone = Radar.zone(t);
             b.append(String.format(Locale.US, "%d,%.3f,%.3f,%.3f,%.3f,%d",
                     t.kind, t.left, t.top, t.right, t.bottom, zone));
         }

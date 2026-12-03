@@ -201,13 +201,6 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private final GestureDetector taps = new GestureDetector(getContext(),
             new GestureDetector.SimpleOnGestureListener() {
         @Override public boolean onDown(MotionEvent e) { return true; }
-        @Override public void onLongPress(MotionEvent e) {
-            if (!hud.radarPlace.full) return;
-            hud.radarPlace.full = false;
-            saveRadar();
-            hud.invalidate();
-            Health.event("RADAR full=false");
-        }
         @Override public boolean onDoubleTap(MotionEvent e) {
             listener.onDoubleTap();
             return true;
@@ -257,8 +250,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     }
 
     /**
-     * レーダーの上：1本指で動かす、2本指で大きさを変える、動かさずに長押しで全画面に重ねる。
-     * 全画面のときは、映像のどこかを長押しで、元の小さいレーダーに戻す。
+     * レーダーの上：1本指で動かす、2本指で大きさを変える、動かさずに長押しで、道に範囲を重ねるかを切り替える。
      */
     private boolean radarTouch(MotionEvent e) {
         int act = e.getActionMasked();
@@ -288,8 +280,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             radarDrag = false;
             if (!radarMoved && act == MotionEvent.ACTION_UP
                     && SystemClock.uptimeMillis() - radarDownAt > 600) {
-                hud.radarPlace.full = true;
-                Health.event("RADAR full=true");
+                hud.radarPlace.full = !hud.radarPlace.full;
+                Health.event("RADAR full=" + hud.radarPlace.full);
             }
             saveRadar();
             hud.invalidate();

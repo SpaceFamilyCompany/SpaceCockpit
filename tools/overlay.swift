@@ -89,22 +89,25 @@ while let sb = ro.copyNextSampleBuffer() {
             ctx.setStrokeColor(color(o)); ctx.setLineWidth((o.zone > 0 ? 3 : 2) * d)
             ctx.stroke(CGRect(x: o.l * w, y: o.t * h, width: (o.r - o.l) * w, height: (o.b - o.t) * h))
         }
-        // レーダー（左上）。アプリと同じ：角度＝(中心x−0.5)×90度、距離＝下の位置から。
-        let ox = 70 * d, oy = 100 * d, rad = 60 * d
-        ctx.setFillColor(CGColor(gray: 0, alpha: 0.45))
-        ctx.move(to: CGPoint(x: ox, y: oy)); ctx.addArc(center: CGPoint(x: ox, y: oy), radius: rad,
-            startAngle: -.pi / 2 - .pi / 4, endAngle: -.pi / 2 + .pi / 4, clockwise: false); ctx.fillPath()
-        for (rng, deg, c) in [(0.5, 25.0, CGColor(red: 1, green: 0.84, blue: 0.04, alpha: 0.3)), (0.25, 15.0, CGColor(red: 1, green: 0.23, blue: 0.19, alpha: 0.45))] {
-            let rr = (0.12 + 0.88 * rng) * rad, a = deg * .pi / 180
-            ctx.setFillColor(c); ctx.move(to: CGPoint(x: ox, y: oy))
-            ctx.addArc(center: CGPoint(x: ox, y: oy), radius: rr, startAngle: -.pi / 2 - a, endAngle: -.pi / 2 + a, clockwise: false); ctx.fillPath()
+        // 車線レーダー（左上）。アプリの Radar.java と同じものさし。
+        let pw = 110 * d, ph = 165 * d, x0 = 12 * d, y0 = 52 * d
+        ctx.setFillColor(CGColor(gray: 0, alpha: 0.55)); ctx.fill(CGRect(x: x0, y: y0, width: pw, height: ph))
+        let laneW = pw / 3.4, cx = x0 + pw / 2, base = y0 + ph - 14 * d, top = y0 + 8 * d
+        func ly(_ m: CGFloat) -> CGFloat { base - (base - top) * sqrt(min(m, 50) / 50) }
+        func meters(_ b: CGFloat) -> CGFloat { let v = min(1, b) - 0.589; return v <= 0.001 ? 1000 : 1.185 / v }
+        func laneOf(_ o: Obj) -> CGFloat { ((o.l + o.r) / 2 - 0.47) / max(min(1, o.b) - 0.589, 0.01) * 0.69 }
+        for (half, far, c) in [(0.55, 25.0, CGColor(red: 1, green: 0.84, blue: 0.04, alpha: 0.8)), (1.3, 7.0, CGColor(red: 1, green: 0.84, blue: 0.04, alpha: 0.8)), (0.55, 12.0, CGColor(red: 1, green: 0.23, blue: 0.19, alpha: 0.9))] {
+            ctx.setStrokeColor(c); ctx.setLineWidth(1.5 * d)
+            ctx.stroke(CGRect(x: cx - half * laneW, y: ly(far), width: 2 * half * laneW, height: base - ly(far)))
         }
+        ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.5))
+        for lx in [-1.5, -0.5, 0.5, 1.5] { ctx.move(to: CGPoint(x: cx + lx * laneW, y: top)); ctx.addLine(to: CGPoint(x: cx + lx * laneW, y: base)); ctx.strokePath() }
         for o in list {
-            let deg = ((o.l + o.r) / 2 - 0.5) * 90 * .pi / 180
-            let rng = max(0, min(1, (1 - o.b) / (1 - 0.45)))
-            let dist = (0.12 + 0.88 * rng) * rad, s = (o.zone > 0 ? 6 : 4) * d
+            let m = meters(o.b), ln = laneOf(o)
+            if m > 50 || abs(ln) > 1.7 { continue }
+            let s = 6 * d
             ctx.setFillColor(color(o))
-            ctx.fillEllipse(in: CGRect(x: ox + sin(deg) * dist - s / 2, y: oy - cos(deg) * dist - s / 2, width: s, height: s))
+            ctx.fillEllipse(in: CGRect(x: cx + ln * laneW - s, y: ly(m) - s, width: 2 * s, height: 2 * s))
         }
         if let lane = lanes.last(where: { $0.0 <= wall && wall - $0.0 < 1500 }) {
             ctx.setFillColor(lane.1 >= 2 ? CGColor(red: 1, green: 0.23, blue: 0.19, alpha: 0.8) : CGColor(red: 1, green: 0.84, blue: 0.04, alpha: 0.8))

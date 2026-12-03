@@ -107,14 +107,9 @@ class CameraHud extends View {
                 long age = t.age(now);
                 target(c, t, age, t.unseen(now), w, h);
             }
-            if (radarPlace.full) {
-                // 全画面：映像の下の真ん中を自分の車にして、映像全体に薄く重ねる。
-                int save = c.saveLayerAlpha(0, 0, w, h, 120);
-                radar(c, tracks, w / 2, h - 6 * d, Math.min(h - 12 * d, w * 0.55f));
-                c.restoreToCount(save);
-            } else {
-                radar(c, tracks, radarPlace.ox(w, m, d), radarPlace.oy(h, m, d), 90 * d * radarPlace.scale);
-            }
+            // 全画面のときは、道の上に範囲を重ねる。小さいレーダーは、どちらでも出す。
+            if (radarPlace.full) roadLayer(c, tracks, w, h);
+            radar(c, tracks, radarPlace.ox(w, m, d), radarPlace.oy(h, m, d), radarPlace.scale);
             // 印があるときだけ動かす。枠が縮む短い間だけ、細かく描き直す。
             if (!tracks.isEmpty()) postInvalidateDelayed(50);
         }
@@ -244,62 +239,125 @@ class CameraHud extends View {
      * 左上の小さなレーダー。要（ox, oy）が自分の車で、上が前。見つけたものを、向きとおおよその遠さで点にする。
      * 信号や標識が映る真ん中の上を隠さないように、左上に置く。
      */
-    private void radar(Canvas c, List<Tracker.Track> tracks, float ox, float oy, float r) {
-        float half = Radar.HALF_DEG;
-        // 明るい空の上でも見えるように、扇の下を暗くし、線を濃くする。
-        oval.set(ox - r, oy - r, ox + r, oy + r);
+    /**
+     * 車線レーダー：上から見た3車線。下が自分の車、縦は距離（0〜50m、近いほど広く）。
+     * 危険（赤）と注意（黄）の範囲は、ふだんは縁だけ。何かが入ったら塗る。
+     */
+    private void radar(Canvas c, List<Tracker.Track> tracks, float x0, float y0, float k) {
+        float pw = RadarPlace.W * d * k, ph = RadarPlace.H * d * k;
+        oval.set(x0, y0, x0 + pw, y0 + ph);
         cell.setColor(0xFF000000);
-        cell.setAlpha(110);
-        c.drawArc(oval, -90 - half, 2 * half, true, cell);
-        // 危険の範囲：黄（注意）と赤（危険）の扇を、要から重ねる。
-        zoneArc(c, ox, oy, r * (0.12f + 0.88f * Radar.CAUTION_RANGE), Radar.CAUTION_DEG, YELLOW, 70);
-        zoneArc(c, ox, oy, r * (0.12f + 0.88f * Radar.DANGER_RANGE), Radar.DANGER_DEG, RED, 110);
-        line.setStrokeWidth(1.8f * d);
-        line.setColor(CYAN);
-        line.setAlpha(200);
-        for (float k : new float[] {0.5f, 1f}) {
-            oval.set(ox - r * k, oy - r * k, ox + r * k, oy + r * k);
-            c.drawArc(oval, -90 - half, 2 * half, false, line);
+        cell.setAlpha(140);
+        c.drawRoundRect(oval, 10 * d, 10 * d, cell);
+        float laneW = pw / 3.4f, cx = x0 + pw / 2, base = y0 + ph - 14 * d * k, top = y0 + 8 * d * k;
+        boolean caution = false, danger = false;
+        for (Tracker.Track t : tracks) {
+            int z = Radar.zone(t);
+            caution |= z == Radar.CAUTION;
+            danger |= z == Radar.DANGER;
         }
-        double a = Math.toRadians(half);
-        float dx = (float) Math.sin(a) * r, dy = (float) Math.cos(a) * r;
-        c.drawLine(ox, oy, ox - dx, oy - dy, line);
-        c.drawLine(ox, oy, ox + dx, oy - dy, line);
+        // 範囲：自分の車線の25m（黄）、すぐ横の7m（黄）、自分の車線の12m（赤）。
+        zoneRect(c, cx - Radar.OWN_HALF * laneW, ly(Radar.CAUTION_M, base, top), cx + Radar.OWN_HALF * laneW, base, YELLOW, caution);
+        zoneRect(c, cx - Radar.SIDE_HALF * laneW, ly(Radar.SIDE_M, base, top), cx + Radar.SIDE_HALF * laneW, base, YELLOW, caution);
+        zoneRect(c, cx - Radar.OWN_HALF * laneW, ly(Radar.DANGER_M, base, top), cx + Radar.OWN_HALF * laneW, base, RED, danger);
+        // 車線の線（破線）と、距離の目盛り。
+        line.setColor(0xFFFFFFFF);
+        line.setAlpha(140);
+        line.setStrokeWidth(1.5f * d);
+        for (float lane : new float[] {-1.5f, -0.5f, 0.5f, 1.5f}) {
+            float x = cx + lane * laneW;
+            for (float m = 0; m < Radar.MAX_M; m += 2.5f) c.drawLine(x, ly(m, base, top), x, ly(m + 1.3f, base, top), line);
+        }
+        line.setColor(CYAN);
+        line.setAlpha(80);
+        line.setStrokeWidth(1 * d);
+        fill.setTextSize(9 * d * k);
+        fill.setColor(CYAN);
+        for (int m : new int[] {10, 25, 50}) {
+            float y = ly(m, base, top);
+            c.drawLine(x0 + 4 * d, y, x0 + pw - 4 * d, y, line);
+            c.drawText(m + "m", x0 + 3 * d, y - 2 * d, fill);
+        }
         line.setAlpha(255);
         // 自分の車。
         path.reset();
-        path.moveTo(ox, oy - 7 * d);
-        path.lineTo(ox - 5 * d, oy + 3 * d);
-        path.lineTo(ox + 5 * d, oy + 3 * d);
+        path.moveTo(cx, base - 8 * d * k);
+        path.lineTo(cx - 6 * d * k, base + 5 * d * k);
+        path.lineTo(cx + 6 * d * k, base + 5 * d * k);
         path.close();
         cell.setColor(CYAN);
-        cell.setAlpha(200);
+        cell.setAlpha(230);
         c.drawPath(path, cell);
         for (Tracker.Track t : tracks) {
-            float deg = Radar.angle((t.left + t.right) / 2), rng = Radar.range(t.bottom);
-            int zone = Radar.zone(deg, rng);
-            double ang = Math.toRadians(deg);
-            float dist = (0.12f + 0.88f * rng) * r;
-            float x = ox + (float) Math.sin(ang) * dist, y = oy - (float) Math.cos(ang) * dist;
-            // 範囲に入ったものは、点も黄か赤にして、少し大きくする。
+            float m = Radar.meters(t.bottom), lane = Radar.lane((t.left + t.right) / 2, t.bottom);
+            if (m > Radar.MAX_M || Math.abs(lane) > 1.7f) continue;
+            int zone = Radar.zone(lane, m);
+            float x = cx + lane * laneW, y = ly(m, base, top), s = 6 * d * k;
             cell.setColor(zone == Radar.DANGER ? RED : zone == Radar.CAUTION ? YELLOW : color(t.kind));
-            cell.setAlpha(240);
-            float s = (t.kind == Detection.VEHICLE ? 3.5f : 4.5f) * d * (zone == Radar.CLEAR ? 1 : 1.4f);
-            if (t.kind == Detection.VEHICLE) c.drawRect(x - s, y - s, x + s, y + s, cell);
-            else c.drawCircle(x, y, s, cell);
+            cell.setAlpha(255);
+            if (t.kind == Detection.VEHICLE) {
+                oval.set(x - s, y - s * 1.6f, x + s, y + s * 1.6f);
+                c.drawRoundRect(oval, 3 * d, 3 * d, cell);
+            } else {
+                c.drawCircle(x, y, s, cell);
+            }
+            if (zone == Radar.DANGER) {
+                line.setColor(RED);
+                line.setStrokeWidth(2 * d);
+                c.drawCircle(x, y, s * 2.2f, line);
+            }
         }
     }
 
+    /** 距離 m を、レーダーの縦の位置に。近いところを広く見せるため、平方根で縮める。 */
+    private static float ly(float m, float base, float top) {
+        return base - (base - top) * (float) Math.sqrt(Math.min(m, Radar.MAX_M) / Radar.MAX_M);
+    }
 
-    /** 要から、左右 deg 度・半径 radius の扇を、薄く塗って縁を描く。 */
-    private void zoneArc(Canvas c, float ox, float oy, float radius, float deg, int color, int alpha) {
-        oval.set(ox - radius, oy - radius, ox + radius, oy + radius);
-        cell.setColor(color);
-        cell.setAlpha(alpha);
-        c.drawArc(oval, -90 - deg, 2 * deg, true, cell);
-        line.setStrokeWidth(1.5f * d);
+    private void zoneRect(Canvas c, float l, float t, float r, float b, int color, boolean hit) {
+        if (hit) {
+            cell.setColor(color);
+            cell.setAlpha(color == RED ? 110 : 70);
+            c.drawRect(l, t, r, b, cell);
+        }
         line.setColor(color);
-        line.setAlpha(220);
-        c.drawArc(oval, -90 - deg, 2 * deg, false, line);
+        line.setAlpha(hit ? 240 : 170);
+        line.setStrokeWidth((hit ? 2.5f : 1.5f) * d);
+        c.drawRect(l, t, r, b, line);
+    }
+
+    /**
+     * 道に重ねる：自分の車線の上に、注意（黄）と危険（赤）の範囲を、遠近をつけて描く。
+     * ふだんは縁だけ。何かが入ったら塗る。
+     */
+    private void roadLayer(Canvas c, List<Tracker.Track> tracks, float w, float h) {
+        boolean caution = false, danger = false;
+        for (Tracker.Track t : tracks) {
+            int z = Radar.zone(t);
+            caution |= z == Radar.CAUTION;
+            danger |= z == Radar.DANGER;
+        }
+        carpet(c, w, h, Radar.SIDE_HALF, Radar.SIDE_M, YELLOW, caution);
+        carpet(c, w, h, Radar.OWN_HALF, Radar.CAUTION_M, YELLOW, caution);
+        carpet(c, w, h, Radar.OWN_HALF, Radar.DANGER_M, RED, danger);
+    }
+
+    private void carpet(Canvas c, float w, float h, float half, float far, int color, boolean hit) {
+        float near = 6.5f;
+        path.reset();
+        path.moveTo(Radar.xAt(-half, near) * w, Radar.rowAt(near) * h);
+        path.lineTo(Radar.xAt(-half, far) * w, Radar.rowAt(far) * h);
+        path.lineTo(Radar.xAt(half, far) * w, Radar.rowAt(far) * h);
+        path.lineTo(Radar.xAt(half, near) * w, Radar.rowAt(near) * h);
+        path.close();
+        if (hit) {
+            cell.setColor(color);
+            cell.setAlpha(70);
+            c.drawPath(path, cell);
+        }
+        line.setColor(color);
+        line.setAlpha(hit ? 230 : 120);
+        line.setStrokeWidth((hit ? 3 : 2) * d);
+        c.drawPath(path, line);
     }
 }
