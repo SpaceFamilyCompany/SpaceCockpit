@@ -80,8 +80,25 @@ class DriveCamera {
         this.handler = handler;
         this.listener = listener;
         manager = context.getSystemService(CameraManager.class);
+        store = pickStore(context);
+        android.util.Log.i("DriveCamera", "recordings in " + store.dir());
+    }
+
+    /**
+     * 録画の置き場所。SDカードが入っていれば、SDカードのこのアプリの場所（40GBまで）。
+     * なければ本体（4GBまで）。所長の希望（2026-12-03）：学習用に、録画を多く残す。
+     */
+    static RecordingStore pickStore(Context context) {
+        File[] all = context.getExternalFilesDirs("drive");
+        for (File f : all) {
+            if (f == null) continue;
+            if (android.os.Environment.isExternalStorageRemovable(f)
+                    && android.os.Environment.MEDIA_MOUNTED.equals(android.os.Environment.getExternalStorageState(f))) {
+                return new RecordingStore(f, RecordingStore.SD_MAX_BYTES);
+            }
+        }
         File base = context.getExternalFilesDir("drive");
-        store = new RecordingStore(base != null ? base : new File(context.getFilesDir(), "drive"));
+        return new RecordingStore(base != null ? base : new File(context.getFilesDir(), "drive"));
     }
 
     Size size() { return size; }

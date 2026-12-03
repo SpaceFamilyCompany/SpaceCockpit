@@ -11,7 +11,9 @@ import java.util.Set;
 
 /** 録画の容量を管理する。このアプリが作った drive-*.mp4 以外は、絶対に消さない。 */
 class RecordingStore {
-    static final long MAX_BYTES = 4L << 30;       // 録画は合計4GBまで
+    static final long MAX_BYTES = 4L << 30;       // 本体に置くときは、録画は合計4GBまで
+    /** SDカードに置くときは40GBまで（128GBのカードで約11時間。学習用に残す録画の場所も空けておく）。 */
+    static final long SD_MAX_BYTES = 40L << 30;
     static final long MIN_FREE = 3L << 30;        // 本体の空きを3GB残す
     private static final String NAME = "drive-\\d{8}-\\d{6}-\\d{3}(-in)?\\.mp4";
 
@@ -19,8 +21,16 @@ class RecordingStore {
     static final Set<File> WRITING = Collections.synchronizedSet(new HashSet<File>());
 
     private final File dir;
+    private final long max;
 
-    RecordingStore(File dir) { this.dir = dir; }
+    RecordingStore(File dir) { this(dir, MAX_BYTES); }
+
+    RecordingStore(File dir, long max) {
+        this.dir = dir;
+        this.max = max;
+    }
+
+    File dir() { return dir; }
 
     boolean ready() { return dir.isDirectory() || dir.mkdirs(); }
 
@@ -49,7 +59,7 @@ class RecordingStore {
         long total = 0;
         for (File f : list) total += f.length();
         for (File f : list) {
-            if (total + need <= MAX_BYTES && free - need >= MIN_FREE) return true;
+            if (total + need <= max && free - need >= MIN_FREE) return true;
             if (Arrays.asList(keep).contains(f) || WRITING.contains(f)) continue;
             long size = f.length();
             if (f.delete()) {
@@ -57,6 +67,6 @@ class RecordingStore {
                 free += size;
             }
         }
-        return total + need <= MAX_BYTES && free - need >= MIN_FREE;
+        return total + need <= max && free - need >= MIN_FREE;
     }
 }

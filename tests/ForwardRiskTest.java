@@ -81,6 +81,10 @@ public class ForwardRiskTest {
         check("録画中のファイルは消さない", store.makeRoom(2 * g, 20 * g, store.file(names[1])) && store.file(names[1]).exists() && !store.file(names[2]).exists(), "");
         check("空きを作れないときは録画しない", !store.makeRoom(g, g, store.file(names[1])) && store.file(names[1]).exists(), "");
         check("ほかのファイルは消さない", other.exists() && odd.exists(), "");
+        // SDカードのように上限を大きくすると、上の4本（4GB）が収まるので消さない。
+        for (String s : names) try (RandomAccessFile o = new RandomAccessFile(store.file(s), "rw")) { o.setLength(g); }
+        RecordingStore big = new RecordingStore(dir, RecordingStore.SD_MAX_BYTES);
+        check("上限が40GBなら、4GBの録画は消さない", big.makeRoom(g, 70 * g) && store.file(names[0]).exists(), "");
         for (File file : dir.listFiles()) file.delete();
         dir.delete();
         System.out.println(n + "項目すべて合格");

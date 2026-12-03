@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.navi.dash" android:versionCode="109" android:versionName="2.9.0">
+    package="dev.navi.dash" android:versionCode="110" android:versionName="2.9.1">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="31" />
     <!-- 通信は、天気の取得、放送局のページ、Googleカレンダーの予定の読み込み（連携したときだけ）、
          ゲーム風のミニマップの地図（OpenStreetMap のタイル。番号から約600m四方の場所が相手に分かる）に使う。
