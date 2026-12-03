@@ -26,6 +26,17 @@ final class LaneWatch {
     /** 1回の知らせは、この回数（8秒）で終える。止まったまま線の上にいるときに鳴り続けないように。 */
     static final int EPISODE = 40;
     private int sinceCentered = 999, episode = -1;
+    /**
+     * 今の道の車線を覚えたか。最初と、線が GAP 回（2秒）続けて見えなかった後（交差点など）は、覚え直す。
+     * 両方の線がもっともらしい幅で LEARN_N 回（2秒）続けて見えたら、その平均を覚える。覚えるまでは鳴らさない。
+     * 交差点を渡ると道の幅や線の位置が変わるのに、前の道の車線と比べて鳴っていた（2026-12-03 夜）。
+     */
+    private boolean learned;
+    private int pairRun, gapRun;
+    private float sumL, sumR;
+    static final int GAP = 10, LEARN_N = 10;
+
+    boolean learned() { return learned; }
 
     private float left = LEFT0, right = RIGHT0, lastL = LEFT0, lastR = RIGHT0;
     private int missL = 99, missR = 99, noticeRun, warningRun;
@@ -64,10 +75,53 @@ final class LaneWatch {
         }
         float l = follow(candL, nl, lastL, missL);
         float r = follow(candR, nr, lastR, missR);
+        // 両方見えたのに、車線の幅が覚えた幅と大きく違うときは、覚えた位置から遠いほうを捨てる。
+        // 前の車の下に映る光（濡れた道）を、線と見間違えたとき（2026-12-03 夜）。
+        if (!Float.isNaN(l) && !Float.isNaN(r)) {
+            float width = right - left;
+            if (Math.abs((r - l) - width) > width * WIDTH_TOL) {
+                if (Math.abs(l - left) > Math.abs(r - right)) l = Float.NaN;
+                else r = Float.NaN;
+            }
+        }
         seenLeft = l;
         seenRight = r;
         if (Float.isNaN(l)) { if (++missL > 25) lastL = left; } else { lastL = l; missL = 0; }
         if (Float.isNaN(r)) { if (++missR > 25) lastR = right; } else { lastR = r; missR = 0; }
+        if (Float.isNaN(l) && Float.isNaN(r)) {
+            if (++gapRun >= GAP) learned = false;
+        } else {
+            gapRun = 0;
+        }
+        if (!learned) {
+            float w0 = RIGHT0 - LEFT0;
+            boolean pair = !Float.isNaN(l) && !Float.isNaN(r) && r - l > w0 * 0.6f && r - l < w0 * 1.4f;
+            if (pair) {
+                pairRun++;
+                sumL += l;
+                sumR += r;
+            } else if (!Float.isNaN(l) && !Float.isNaN(r) || Float.isNaN(l) && Float.isNaN(r)) {
+                // 幅のおかしい2本や、何も見えないときは、数え直す。片方だけ見えたコマは飛ばす。
+                pairRun = 0;
+                sumL = 0;
+                sumR = 0;
+            }
+            if (pairRun >= LEARN_N) {
+                left = sumL / pairRun;
+                right = sumR / pairRun;
+                lastL = left;
+                lastR = right;
+                learned = true;
+                sinceCentered = 0;
+                episode = -1;
+                pairRun = 0;
+                sumL = 0;
+                sumR = 0;
+            }
+            noticeRun = 0;
+            warningRun = 0;
+            if (!learned) return 0;
+        }
         // 真ん中を走っているとき（線が覚えた位置の近く）だけ、ゆっくり覚え直す。
         float half = (right - left) / 2;
         if (!Float.isNaN(l) && Math.abs(l - left) < half * 0.2f) left += (l - left) * 0.01f;
@@ -110,6 +164,41 @@ final class LaneWatch {
     }
 
     /** 1行の中の、白線らしい明るい帯の真ん中（周りより35以上明るく、130以上、幅2〜30画素）。 */
+    /**
+     * 色（0xRRGGBB）から、線を探すための明るさ。白と黄色の線は明るいまま、赤い光は暗くする。
+     * 夜の雨で、濡れた道に映った前の車のブレーキランプを、白線と見間違えたため（2026-12-03 18:19）。
+     */
+    static int gray(int p) {
+        int r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+        int y = (r * 77 + g * 150 + b * 29) >> 8;
+        // 赤が緑より大きく勝つ色は、線ではない。黄色（オレンジ寄り）の線は赤と緑の差がおよそ50までなので、80より大きいときだけ。
+        if (r - g > RED_GAP) return Math.min(y, g);
+        return y;
+    }
+
+    static final int RED_GAP = 80;
+
+    /**
+     * 車の枠（映像全体の割合）の真下では、線を探さない。前の車の下に映る光や、車の輪郭を線と見ないため。
+     * 枠の下に、枠の高さの MASK_BELOW 倍まで（濡れた道の映り込み）も外す。外した所は、左隣の明るさで平らにする。
+     */
+    static void mask(int[][] rows, float l, float t, float r, float b) {
+        float below = b + (b - t) * MASK_BELOW;
+        int x0 = Math.max(0, Math.round(l * W) - 4), x1 = Math.min(W - 1, Math.round(r * W) + 4);
+        if (x1 <= x0) return;
+        for (int i = 0; i < rows.length; i++) {
+            if (rows[i] == null) continue;
+            float y = ROWS[i] / 270f;
+            if (y < t || y > below) continue;
+            int fill = rows[i][Math.max(0, x0 - 1)];
+            for (int x = x0; x <= x1; x++) rows[i][x] = fill;
+        }
+    }
+
+    static final float MASK_BELOW = 0.5f;
+    /** 見えた車線の幅が、覚えた幅からこの割合より違えば、どちらかは線ではない。 */
+    static final float WIDTH_TOL = 0.3f;
+
     static float[] lines(int[] row) {
         int[] base = new int[W];
         int[] window = new int[41];

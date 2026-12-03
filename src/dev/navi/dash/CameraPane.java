@@ -482,10 +482,13 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                 float xv = x / (float) LaneWatch.W * frameW - (frameW - vw) / 2;
                 int xr = Math.round(xv * RAW_W / vw);
                 if (xr < 0 || xr >= RAW_W) { out[x] = 0; continue; }
-                int p = laneRow[xr];
-                out[x] = ((p >> 16 & 255) * 77 + (p >> 8 & 255) * 150 + (p & 255) * 29) >> 8;
+                out[x] = LaneWatch.gray(laneRow[xr]);
             }
             laneRows[i] = out;
+        }
+        // 見つけた車や人の真下では、線を探さない（前の車の下の光を線と見ないため）。枠は録画全体の割合に直す。
+        for (Tracker.Track t : hud.tracker.confirmedNow()) {
+            LaneWatch.mask(laneRows, Radar.frameX(t.left), Radar.frameY(t.top), Radar.frameX(t.right), Radar.frameY(t.bottom));
         }
         int level = lane.step(laneRows);
         // 止まっているときは、車線の知らせを出さない（駐車場のフェンスを車線と見て鳴ったため、2026-12-03）。

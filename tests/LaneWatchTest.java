@@ -52,6 +52,24 @@ public class LaneWatchTest {
         for (int i = 0; i < 60; i++) h.step(frame(-i * 1.0f, true));
         for (int i = 0; i < 100; i++) { int v = h.step(frame(-60, true)); if (i >= 50) late = Math.max(late, v); }
         check("寄ったまま止まっても、8秒で鳴りやむ", late == 0);
+        // 交差点：線が見えない時間のあと、幅のちがう道に出る（車は新しい車線の右寄りを走る）。
+        LaneWatch x = new LaneWatch();
+        for (int i = 0; i < 40; i++) x.step(frame(0, true));
+        check("最初の2秒で、車線を覚える", x.learned());
+        for (int i = 0; i < 12; i++) x.step(new int[LaneWatch.ROWS.length][]);
+        check("線が2秒見えなければ、覚え直す", !x.learned());
+        int cross = 0;
+        for (int i = 0; i < 100; i++) cross = Math.max(cross, x.step(frame(-40, true)));
+        check("交差点の先で、線の位置が変わっても鳴らさない", cross == 0 && x.learned());
+        LaneWatch y = new LaneWatch();
+        int early = 0;
+        for (int i = 0; i < 9; i++) early = Math.max(early, y.step(frame(-60, true)));
+        check("覚える前は鳴らさない", early == 0 && !y.learned());
+        int[][] masked = frame(0, true);
+        LaneWatch.mask(masked, 0.55f, 0.5f, 0.75f, 0.70f);
+        float[] after = LaneWatch.lines(masked[3]);
+        check("車の枠の下では、線を探さない", after.length == 1 && Math.abs(after[0] - 162.4f) < 2);
+        check("赤い光は暗く、白と黄色の線はそのまま", LaneWatch.gray(0xFF4030) < 100 && LaneWatch.gray(0xF0F0F0) > 200 && LaneWatch.gray(0xF0C040) > 170);
         System.out.println(n + "項目すべて合格");
     }
 }
