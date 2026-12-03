@@ -59,12 +59,17 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams below2 = new LinearLayout.LayoutParams(FILL, WRAP);
         below2.topMargin = dp(12);
         LinearLayout place = box("メニューと車内カメラ");
-        place.addView(choice("単体版の並び", OverlayService.SOLO_SWAP, new String[] {"カメラを右", "カメラを左"}));
-        place.addView(choice("メニューの横の位置", OverlayService.MENU_SIDE, new String[] {"右", "左"}));
-        place.addView(choice("メニューの縦の位置", OverlayService.MENU_EDGE, new String[] {"下", "上"}));
-        place.addView(choice("メニューを8秒でしまう", OverlayService.MENU_HIDE, new String[] {"しまわない", "しまう"}));
+        // ボタンは、画面の向きと同じ順（左を左、上を先）に並べる。覚える値は前と同じ。
+        place.addView(choice("単体版の並び", OverlayService.SOLO_SWAP,
+                new String[] {"カメラを左", "カメラを右"}, new int[] {1, 0}));
+        place.addView(choice("メニューの横の位置", OverlayService.MENU_SIDE,
+                new String[] {"左", "右"}, new int[] {1, 0}));
+        place.addView(choice("メニューの縦の位置", OverlayService.MENU_EDGE,
+                new String[] {"上", "下"}, new int[] {1, 0}));
+        place.addView(choice("メニューを8秒でしまう", OverlayService.MENU_HIDE,
+                new String[] {"しまわない", "しまう"}, new int[] {0, 1}));
         place.addView(choice("車内カメラの向き", OverlayService.CABIN_ORIENT,
-                new String[] {"自動", "そのまま", "上下逆"}));
+                new String[] {"自動", "そのまま", "上下逆"}, new int[] {0, 1, 2}));
         place.addView(label("「自動」は、開いてから約20秒で、AIが向きを決めます", 15, skin.sub));
         right.addView(place, below2);
         row.addView(right, card());
@@ -161,7 +166,7 @@ public class SettingsActivity extends Activity {
     }
 
     /** 数字で覚える設定を、ボタンの列で選ぶ。 */
-    private View choice(String title, final String key, String[] names) {
+    private View choice(String title, final String key, String[] names, final int[] values) {
         LinearLayout v = column();
         v.addView(label(title, 15, skin.sub));
         LinearLayout row = new LinearLayout(this);
@@ -170,13 +175,13 @@ public class SettingsActivity extends Activity {
             @Override public void run() {
                 int now = prefs.getInt(key, 0);
                 for (int i = 0; i < all.length; i++) {
-                    all[i].setTextColor(i == now ? skin.accent : skin.sub);
-                    all[i].setSelected(i == now);
+                    all[i].setTextColor(values[i] == now ? skin.accent : skin.sub);
+                    all[i].setSelected(values[i] == now);
                 }
             }
         };
         for (int i = 0; i < names.length; i++) {
-            final int value = i;
+            final int value = values[i];
             all[i] = button(names[i], new Runnable() {
                 @Override public void run() {
                     prefs.edit().putInt(key, value).apply();

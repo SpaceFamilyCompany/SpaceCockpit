@@ -849,8 +849,9 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         recordButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { setRecord(!recordOn); }
         });
-        xmb.add("⚙", "設定", stay, "設定を開く ›")[0].setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
+        // 設定は、選んでから、もう一度押すと開く。
+        xmb.addAction("⚙", "設定", new Runnable() {
+            @Override public void run() {
                 startActivity(new Intent(OverlayService.this, SettingsActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             }

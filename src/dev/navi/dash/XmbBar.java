@@ -29,6 +29,9 @@ class XmbBar extends FrameLayout {
         void onSelect();
     }
 
+    /** 選んでいる種類を、もう一度押したときの動き（設定を開くなど）。ないものは null。 */
+    private final List<Runnable> again = new ArrayList<>();
+
     static final long IDLE_MS = 8000;
     private static final int BAR_H = 76, CAT_W = (int) XmbMath.STEP;
     private final float d;
@@ -129,7 +132,15 @@ class XmbBar extends FrameLayout {
         cell.addView(n);
         final int index = icons.size();
         cell.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { select(index); }
+            @Override public void onClick(View v) {
+                // 選んでいる種類をもう一度押したら、その種類の動きをする（選ぶ→押す、の2回）。
+                if (index == at && again.get(index) != null) {
+                    poke();
+                    again.get(index).run();
+                } else {
+                    select(index);
+                }
+            }
         });
         rail.addView(cell, new LinearLayout.LayoutParams(dp(CAT_W), dp(BAR_H)));
         // 列は枠より長いので、幅を決めておく（決めないと、枠の幅で切れる）。
@@ -138,6 +149,7 @@ class XmbBar extends FrameLayout {
         icons.add(i);
         names.add(n);
         actions.add(select);
+        again.add(null);
         List<TextView> list = new ArrayList<>();
         for (String s : subNames) {
             TextView t = new TextView(getContext());
@@ -150,6 +162,12 @@ class XmbBar extends FrameLayout {
         }
         items.add(list);
         return list.toArray(new TextView[0]);
+    }
+
+    /** 項目を出さず、選んでからもう一度押すと動く種類を足す。 */
+    void addAction(String icon, String name, Runnable open) {
+        add(icon, name, new Category() { @Override public void onSelect() { } });
+        again.set(again.size() - 1, open);
     }
 
     @Override protected void onAttachedToWindow() {
