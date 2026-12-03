@@ -57,12 +57,11 @@ class CameraHud extends View {
     /** カメラの上に浮かぶ部品。指で動かし、2本指で大きさを変えられる。 */
     final WidgetPlace speed = new WidgetPlace("speed", 150, 40, WidgetPlace.LEFT, 36, 4),
             counts = new WidgetPlace("counts", 260, 44, WidgetPlace.CENTER, 0, 6),
-            tomPlace = new WidgetPlace("tom", 48, 48, WidgetPlace.CENTER, 0, 4),
             stats = new WidgetPlace("stats", 190, 56, WidgetPlace.RIGHT, 0, 0),
             radarPlace = new WidgetPlace("radar", 118, 170, WidgetPlace.LEFT, 0, 48),
             roundPlace = new WidgetPlace("radarRound", 150, 150, WidgetPlace.RIGHT, 0, 10);
     /** 押したときに先に調べる順（小さいものを先に）。 */
-    final WidgetPlace[] widgets = {speed, tomPlace, counts, stats, radarPlace, roundPlace};
+    final WidgetPlace[] widgets = {speed, counts, stats, radarPlace, roundPlace};
     /** 見た目（スキン）。0：標準（四角いレーダー）、1：ゲーム風（丸いレーダー）。所長の希望（2026-12-03）。 */
     static final int SKIN_STANDARD = 0, SKIN_GAME = 1, SKIN_SPACE = 2, SKINS = 3;
     int skin = SKIN_STANDARD;
@@ -183,11 +182,10 @@ class CameraHud extends View {
         // 見つけた数は、1つ以上あるものだけ出す（すっきりさせるため）。
         // 知らせが出ている間は、同じ場所に知らせの帯を出すので、札は隠す。
         int save;
+        // トムくんは自分の窓にいて、画面のどこへでも動かせる（2026-12-03）。
+        if (tomOut != null) tomOut.setShown(skin != SKIN_STANDARD);
         if (skin != SKIN_STANDARD) {
-            // トムくんは、知らせの帯が出ている間も残す（場所を自由に動かせるので、帯と重ならない）。
-            save = enter(c, tomPlace, w, h, m);
-            tomChip(c, people, bikes, vehicles, anyCaution(), w, m);
-            c.restoreToCount(save);
+            if (tomOut != null) tomChip(people, bikes, vehicles, anyCaution());
         } else if (!noticeShown()) {
             save = enter(c, counts, w, h, m);
             watchChip(c, people, bikes, vehicles);
@@ -751,8 +749,6 @@ class CameraHud extends View {
         line.setStrokeJoin(Paint.Join.MITER);
     }
 
-    /** 「AI 見守り中」の札。見つけたものがあれば、その数を灰色で添える。 */
-    private final TomFace tomFace = new TomFace();
 
     /** 気をつける範囲に、何かいるか。 */
     private boolean anyCaution() {
@@ -766,15 +762,12 @@ class CameraHud extends View {
         return caution ? TomFace.ALERT : TomFace.WATCH;
     }
 
-    /** ゲーム風のトムくんの丸。ふだんは丸だけで、知らせがあるときだけ横に札が開く。指で好きな場所へ動かせる。 */
-    private int tomLast = -1;
-    private String tomLastSub = "";
-    private long tomOpenUntil, tomAnimAt;
-    private float tomOpen;
-    static final long TOM_SHOW_MS = 5000, TOM_ANIM_MS = 220;
 
-    /** w はカメラの幅。丸の場所（tomPlace の中）を原点に描く。 */
-    private void tomChip(Canvas c, int people, int bikes, int vehicles, boolean caution, float w, float m) {
+    /** トムくんの窓（OverlayService が作る）。無ければ出さない。 */
+    TomBubble tomOut;
+
+    /** トムくんの窓に、今の顔と文を渡す。 */
+    private void tomChip(int people, int bikes, int vehicles, boolean caution) {
         int state = tomState(caution);
         String main = state == TomFace.WATCH ? "見守り中" : state == TomFace.ALERT ? "気をつけて"
                 : state == TomFace.SLEEP ? "お休み中" : "AI 起動中";
@@ -787,66 +780,7 @@ class CameraHud extends View {
         } else {
             sb.append(state == TomFace.SLEEP ? aiReason : "トムくんが目をさましています");
         }
-        String sub = sb.toString();
-        long now = android.os.SystemClock.uptimeMillis();
-        // 開くとき：顔が変わったとき、人やバイクが見えたとき。気をつけている間と起動中は開いたまま。
-        boolean someone = people + bikes > 0;
-        if (state != tomLast || (someone && !sub.equals(tomLastSub) && aiOn)) tomOpenUntil = now + TOM_SHOW_MS;
-        tomLast = state;
-        tomLastSub = sub;
-        boolean want = !noticeShown() && (state == TomFace.ALERT || state == TomFace.BOOT || now < tomOpenUntil);
-        float step = (now - tomAnimAt) / (float) TOM_ANIM_MS;
-        tomAnimAt = now;
-        float target = want ? 1 : 0;
-        if (tomOpen != target) {
-            step = Math.min(Math.max(step, 0), 1);
-            tomOpen = want ? Math.min(1, tomOpen + step) : Math.max(0, tomOpen - step);
-            postInvalidateDelayed(16);
-        } else if (want && now < tomOpenUntil) {
-            postInvalidateDelayed(tomOpenUntil - now + 5);
-        }
-        float av = tomPlace.baseW * d, ch = av;
-        float open = tomOpen * tomOpen * (3 - 2 * tomOpen);
-        if (open > 0.01f) {
-            label.setTextAlign(Paint.Align.LEFT);
-            label.setTextSize(15 * d);
-            float mw = label.measureText(main);
-            label.setTextSize(12 * d);
-            float sw = sub.isEmpty() ? 0 : label.measureText(sub);
-            float full = av + 10 * d + Math.max(mw, sw) + 18 * d;
-            float pw = av + (full - av) * open;
-            // 画面の右半分にいるときは、左へ開く。
-            boolean left = tomPlace.ox(w, m, d) + av / 2 > w / 2;
-            float x0 = left ? av - pw : 0;
-            box.set(x0, 0, x0 + pw, ch);
-            cell.setColor(GLASS);
-            c.drawRoundRect(box, ch / 2, ch / 2, cell);
-            line.setColor(INK);
-            line.setAlpha(36);
-            line.setStrokeWidth(1 * d);
-            c.drawRoundRect(box, ch / 2, ch / 2, line);
-            int save = c.save();
-            c.clipRect(box);
-            int alpha = Math.round(255 * Math.max(0, (open - 0.4f) / 0.6f));
-            float tx = left ? x0 + 18 * d : av + 10 * d;
-            label.setTextSize(15 * d);
-            label.setColor(state == TomFace.ALERT ? YELLOW : state == TomFace.SLEEP ? SUB : INK);
-            label.setAlpha(alpha);
-            c.drawText(main, tx, sub.isEmpty() ? ch / 2 + 5.5f * d : 19 * d, label);
-            if (!sub.isEmpty()) {
-                label.setTextSize(12 * d);
-                label.setColor(SUB);
-                label.setAlpha(alpha);
-                c.drawText(sub, tx, 35 * d, label);
-            }
-            label.setAlpha(255);
-            c.restoreToCount(save);
-        }
-        boolean blink = now % 4000 < 160;
-        tomFace.avatar(c, av / 2, ch / 2, av - 6 * d, state, blink);
-        if (state == TomFace.WATCH || state == TomFace.ALERT) {
-            postInvalidateDelayed(blink ? 170 - now % 4000 : 4000 - now % 4000);
-        }
+        tomOut.update(state, main, sb.toString(), noticeShown());
     }
 
     private void watchChip(Canvas c, int people, int bikes, int vehicles) {

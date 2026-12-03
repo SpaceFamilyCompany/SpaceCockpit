@@ -268,7 +268,6 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                 // 今の見た目で使っていないレーダーには触れない。
                 if ((p == hud.radarPlace || p == hud.roundPlace) && p != hud.radarNow()) continue;
                 if (p == hud.counts && hud.skin != CameraHud.SKIN_STANDARD) continue;
-                if (p == hud.tomPlace && hud.skin == CameraHud.SKIN_STANDARD) continue;
                 if (p.hit(e.getX(), e.getY(), w, h, m, d)) { held = p; break; }
             }
             if (held == null) return false;
@@ -410,6 +409,11 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     void setApproachWarn(boolean on) { approachOn = on; }
     void setVoice(boolean on) { notifier().voiceOn = on; }
     void setShowStats(boolean on) { hud.showStats = on; hud.invalidate(); }
+
+    void setTom(TomBubble tom) {
+        hud.tomOut = tom;
+        hud.invalidate();
+    }
 
     void setHudSkin(int skin) {
         hud.skin = skin;

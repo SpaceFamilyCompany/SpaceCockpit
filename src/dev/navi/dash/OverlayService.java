@@ -157,6 +157,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private final PanelState state = new PanelState();
     /** 右端に固定した丸いボタンと、そのメニュー。 */
     private OwnLayout ball, menu, paneWindow;
+    private TomBubble tom;
     private TextView ballText, menuLeft, menuCamera, menuRecord;
     private long ownDown = -1;
     private boolean recordingNow, recordFailed;
@@ -745,6 +746,10 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         WindowManager.LayoutParams lp = params(r[0], r[1], r[2], r[3]);
         lp.setTitle("DashboardCamera");
         windows.addView(paneWindow, lp);
+        // トムくんは自分の窓。カメラの外（左の画面の上）にも動かせる。
+        tom = new TomBubble(this, windows, prefs);
+        tom.attach();
+        pane.setTom(tom);
         // カメラの後ろに隠れないように、ボタンとメニューを上に出し直す。
         for (View v : new View[] {ball, menu}) {
             ViewGroup.LayoutParams top = v.getLayoutParams();
@@ -908,6 +913,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (cabin != null) cabin.close();
         pane.release();
         pane = null;
+        if (tom != null) tom.detach();
+        tom = null;
         windows.removeViewImmediate(paneWindow);
         paneWindow = null;
     }
