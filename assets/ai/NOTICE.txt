@@ -1,3 +1,8 @@
-EfficientDet-Lite0 (MediaPipe Object Detector, int8): Google, Apache License 2.0
-TensorFlow Lite 2.16.1: The TensorFlow Authors, Apache License 2.0
-https://www.apache.org/licenses/LICENSE-2.0
+objects.onnx: PicoDet-S 320 (PaddleDetection), PaddlePaddle Authors, Apache License 2.0
+https://github.com/PaddlePaddle/PaddleDetection
+signals.onnx: OpenLenda-nano v0.1.0, Turing Inc. (based on YOLOX, Megvii Inc.), Apache License 2.0
+https://github.com/turingmotors/openlenda
+Apache License 2.0: LICENSE-Apache-2.0.txt
+ONNX Runtime 1.19.2: Microsoft Corporation, MIT License (LICENSE-MIT-onnxruntime.txt,
+ThirdPartyNotices-onnxruntime.txt)
+The model files are unmodified.

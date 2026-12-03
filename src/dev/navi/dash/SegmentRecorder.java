@@ -164,8 +164,9 @@ class SegmentRecorder {
         file = null;
     }
 
-    private void failed() {
+    private void failed(Exception e) {
         if (broken) return;
+        Health.error("recorder", e);
         broken = true;
         closeFile();
         ended.countDown();
@@ -177,7 +178,7 @@ class SegmentRecorder {
 
         @Override public void onOutputFormatChanged(MediaCodec c, MediaFormat f) { format = f; }
 
-        @Override public void onError(MediaCodec c, MediaCodec.CodecException e) { failed(); }
+        @Override public void onError(MediaCodec c, MediaCodec.CodecException e) { failed(e); }
 
         @Override
         public void onOutputBufferAvailable(MediaCodec c, int index, MediaCodec.BufferInfo info) {
@@ -186,7 +187,7 @@ class SegmentRecorder {
             try {
                 if (!broken && !config && info.size > 0) write(c, index, info);
             } catch (IOException | RuntimeException e) {
-                failed();
+                failed(e);
             }
             try {
                 c.releaseOutputBuffer(index, false);

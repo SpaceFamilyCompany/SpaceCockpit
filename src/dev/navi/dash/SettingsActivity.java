@@ -1,0 +1,235 @@
+package dev.navi.dash;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/** 設定の画面。登録したカレンダーのURLは、二度と画面に出さない。操作は停車中だけ。 */
+public class SettingsActivity extends Activity {
+    private static final int FILL = ViewGroup.LayoutParams.MATCH_PARENT;
+    private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+
+    private SharedPreferences prefs;
+    private Skin skin;
+    private EditText url;
+    private TextView linked;
+    private final TextView[] levels = new TextView[Exposure.NAMES.length];
+    private final TextView[] huds = new TextView[CameraHud.NAMES.length];
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        // 入力中のURLが、スクショや最近のアプリの画面に残らないようにする。
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        prefs = getSharedPreferences("dash", MODE_PRIVATE);
+        int index = prefs.getInt("skin", 0);
+        skin = Skin.ALL[index >= 0 && index < Skin.ALL.length ? index : 0];
+
+        LinearLayout page = column();
+        // 左上には、ナビ本体の丸いボタンがあるので空ける。
+        page.setPadding(dp(70), dp(12), dp(24), dp(12));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(label("設定（操作は停車中だけ）", 24, skin.text),
+                new LinearLayout.LayoutParams(0, WRAP, 1f));
+        head.addView(button("閉じる", new Runnable() {
+            @Override public void run() { finish(); }
+        }));
+        page.addView(head);
+
+        LinearLayout row = new LinearLayout(this);
+        row.addView(calendarCard(), card());
+        LinearLayout right = column();
+        right.addView(cameraCard());
+        LinearLayout.LayoutParams below = new LinearLayout.LayoutParams(FILL, WRAP);
+        below.topMargin = dp(12);
+        right.addView(hudCard(), below);
+        row.addView(right, card());
+        page.addView(row);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setFitsSystemWindows(true);
+        scroll.setBackground(skin.background());
+        scroll.addView(page);
+        setContentView(scroll);
+        showCalendar();
+        showLevel();
+        showHud();
+    }
+
+    private View calendarCard() {
+        LinearLayout v = box("Googleカレンダー");
+        linked = label("", 17, skin.accent);
+        v.addView(linked);
+        url = secret("iCal形式の非公開URL");
+        v.addView(url, new LinearLayout.LayoutParams(FILL, WRAP));
+        LinearLayout row = new LinearLayout(this);
+        row.addView(button("貼り付け", new Runnable() {
+            @Override public void run() { paste(url, linked); }
+        }));
+        row.addView(button("保存", new Runnable() {
+            @Override public void run() { save(); }
+        }));
+        row.addView(button("連携を解除", new Runnable() {
+            @Override public void run() {
+                CalendarFeed.unlink(SettingsActivity.this);
+                url.setText("");
+                showCalendar();
+            }
+        }));
+        v.addView(row);
+        return v;
+    }
+
+    private EditText secret(String hint) {
+        EditText v = new EditText(this);
+        v.setHint(hint);
+        v.setTextSize(17);
+        v.setTextColor(skin.text);
+        v.setHintTextColor(skin.sub);
+        v.setSingleLine(true);
+        // 文字を隠し、キーボードの学習や自動入力にも残さない。
+        v.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        v.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE);
+        v.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        v.setSaveEnabled(false);
+        return v;
+    }
+
+    private void paste(EditText field, TextView note) {
+        ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
+        CharSequence text = clip == null || clip.getItemCount() == 0 ? null
+                : clip.getItemAt(0).getText();
+        if (text == null) note.setText("コピーした文字がありません");
+        else field.setText(text.toString().trim());
+    }
+
+    private void save() {
+        if (CalendarFeed.save(this, url.getText().toString().trim())) {
+            url.setText("");
+            linked.setText("保存しました。単体版の「予定へ」で確認できます");
+        } else {
+            linked.setText("URLの形が違います。「iCal形式の非公開URL」を入れてください");
+        }
+    }
+
+    private void showCalendar() {
+        linked.setText(CalendarFeed.linked(this) ? "URLを登録済み" : "未連携");
+    }
+
+    private View cameraCard() {
+        LinearLayout v = box("カメラの明るさ");
+        v.addView(label("画面と録画の両方が変わります", 15, skin.sub));
+        LinearLayout row = new LinearLayout(this);
+        for (int i = 0; i < levels.length; i++) {
+            final int level = i;
+            levels[i] = button(Exposure.NAMES[i], new Runnable() {
+                @Override public void run() {
+                    prefs.edit().putInt(Exposure.KEY, level).apply();
+                    showLevel();
+                }
+            });
+            row.addView(levels[i]);
+        }
+        v.addView(row);
+        return v;
+    }
+
+    private View hudCard() {
+        LinearLayout v = box("カメラに重ねる表示");
+        v.addView(label("AIは「フル」のときだけ動きます", 15, skin.sub));
+        LinearLayout row = new LinearLayout(this);
+        for (int i = 0; i < huds.length; i++) {
+            final int mode = i;
+            huds[i] = button(CameraHud.NAMES[i], new Runnable() {
+                @Override public void run() {
+                    prefs.edit().putInt(CameraHud.KEY, mode).apply();
+                    showHud();
+                }
+            });
+            row.addView(huds[i]);
+        }
+        v.addView(row);
+        return v;
+    }
+
+    private void showHud() {
+        int now = CameraHud.mode(prefs);
+        for (int i = 0; i < huds.length; i++) {
+            huds[i].setTextColor(i == now ? skin.accent : skin.sub);
+            huds[i].setSelected(i == now);
+        }
+    }
+
+    private void showLevel() {
+        int now = Exposure.level(prefs.getInt(Exposure.KEY, Exposure.DEFAULT));
+        for (int i = 0; i < levels.length; i++) {
+            levels[i].setTextColor(i == now ? skin.accent : skin.sub);
+            levels[i].setSelected(i == now);
+        }
+    }
+
+    // ---- 部品 ----
+
+    private LinearLayout box(String title) {
+        LinearLayout v = column();
+        v.setPadding(dp(18), dp(14), dp(18), dp(14));
+        v.setBackground(skin.card(dp(20)));
+        v.addView(label(title, 21, skin.text));
+        return v;
+    }
+
+    private LinearLayout.LayoutParams card() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, FILL, 1f);
+        lp.setMargins(0, dp(12), dp(12), 0);
+        return lp;
+    }
+
+    private LinearLayout column() {
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        return v;
+    }
+
+    private TextView label(String text, int sp, int color) {
+        TextView v = new TextView(this);
+        v.setText(text);
+        v.setTextSize(sp);
+        v.setTextColor(color);
+        v.setPadding(0, dp(4), 0, dp(4));
+        return v;
+    }
+
+    private TextView button(String text, final Runnable action) {
+        TextView v = label(text, 17, skin.text);
+        v.setGravity(Gravity.CENTER);
+        v.setMinHeight(dp(52));
+        v.setPadding(dp(18), dp(8), dp(18), dp(8));
+        v.setBackground(skin.card(dp(14)));
+        v.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View view) { action.run(); }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        lp.setMargins(0, dp(8), dp(8), 0);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+}

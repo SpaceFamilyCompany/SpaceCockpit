@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Outline;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -29,17 +30,20 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.File;
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.function.Supplier;
 
 /**
  * 全画面の CarPlay の左下だけに重ねる画面。
@@ -50,11 +54,19 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private static final int WIDTH = 740, TOP = 360, HEIGHT = 360;
     /** CarPlay のホームで、地図が出る場所。案内カードと右端のメニューには重ねない。 */
     private static final int MAP_X = 744, MAP_Y = 12, MAP_W = 1016, MAP_H = 696;
+    /** 単体版のカメラの場所（x, y, 幅, 高さ）。左の画面は、その左に上から下まで出す。 */
+    static final int[] SOLO_CAMERA = {752, 12, 1156, 696};
+    private static final int SOLO_HEIGHT = 720;
+    static final String SOLO = "dev.navi.dash.SOLO";
+    /** 単体版の土台が見えているか。どちらも画面のスレッドだけで使う。 */
+    private static boolean soloShown;
+    private static OverlayService running;
     private static final long MENU_MS = 5000, OWN_CHECK_MS = 80;
     private static final int CLOCK = 0, HUD = 1, AMA = 2, MUSIC = 3;
     private static final int FILL = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final long STALE_MS = 5000, MUSIC_IDLE_MS = 60000;
     private static final String CHANNEL = "overlay";
+    private static final String STOP_RECORD = "dev.navi.dash.STOP_RECORD";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.JAPAN);
@@ -79,6 +91,16 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private final DriveData drive = new DriveData();
     private HudView hud;
     private DriveCamera camera;
+    private CompassView compass;
+    /** 車内カメラ（2台目）。単体版だけで使い、録画は720p。 */
+    private DriveCamera cabin;
+    private android.graphics.SurfaceTexture cabinTexture;
+    private int cabinRetries;
+    private boolean cabinRecording;
+    private static final String CABIN_MAIN = "cabinMain", CABIN_SMALL = "cabinSmall";
+    private final Runnable retryCabin = new Runnable() {
+        @Override public void run() { refreshCabin(); }
+    };
     private CameraPane pane;
     private TextView cameraButton, recordButton;
     /** 録画したい状態か。実際に録画できているかは recordingNow で見る。 */
@@ -87,8 +109,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private static final long RETRY_MS = 10000, STABLE_MS = 60000;
     private int retries;
     private static final long HEALTH_MS = 15000;
-    /** 録画の画質を下げる800MBより先に、AIを止める。 */
-    private static final int AI_MIN_MB = 1000;
+    private final AiGate aiGate = new AiGate();
     private final QualityPolicy policy = new QualityPolicy();
     private int freeMb, thermal;
     private boolean lowMemory;
@@ -134,6 +155,73 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             }, OWN_CHECK_MS);
         }
     };
+    private static final long OPENING_MS = 30000;
+    private final Runnable endOpening = new Runnable() {
+        @Override public void run() { state.endOpening(); }
+    };
+    /** 単体版の土台が、見えたときと隠れたときに呼ぶ。 */
+    static void soloVisible(boolean visible) {
+        soloShown = visible;
+        if (running == null || !running.state.solo()) return;
+        running.state.soloVisible(visible);
+        running.applyVisibility();
+    }
+
+    private LinearLayout clockRow, tabBar;
+
+    /** CarPlay版と単体版で、左の画面の大きさと時計の並べ方を変える。 */
+    private void applyLayout() {
+        boolean solo = state.solo();
+        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) root.getLayoutParams();
+        lp.y = solo ? 0 : TOP;
+        lp.height = solo ? SOLO_HEIGHT : HEIGHT;
+        // 単体版では、土台の背景をそのまま見せて、境目をなくす。
+        root.setBackground(solo ? null : skin.background());
+        // 下のほうはハンドルで隠れるので、単体版ではボタンを上に置く。
+        root.removeView(tabBar);
+        root.addView(tabBar, solo ? 0 : -1);
+        // 左上には、ナビ本体の丸いボタンがあるので空ける。
+        tabBar.setPadding(dp(solo ? 62 : 6), dp(solo ? 8 : 0), dp(6), dp(2));
+        for (TextView t : tabs) t.setTextSize(solo ? 14 : 16);
+        clockRow.setOrientation(solo ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        // CarPlay版の左下は狭いので、方位は単体版だけに出す。
+        compass.setVisibility(solo ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < clockRow.getChildCount(); i++) {
+            float weight = i == 0 ? 1.2f : 1f;
+            LinearLayout.LayoutParams c = solo
+                    ? new LinearLayout.LayoutParams(FILL, 0, weight) : cell(weight);
+            if (solo) c.setMargins(dp(4), dp(4), dp(4), dp(4));
+            clockRow.getChildAt(i).setLayoutParams(c);
+        }
+        clock.setAutoSizeTextTypeUniformWithConfiguration(16, solo ? 110 : 60, 2,
+                TypedValue.COMPLEX_UNIT_SP);
+        speed.setAutoSizeTextTypeUniformWithConfiguration(16, solo ? 72 : 40, 2,
+                TypedValue.COMPLEX_UNIT_SP);
+    }
+
+    /** 単体版をタスク一覧から消したときは、録画も含めて終わる。 */
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (state.solo() && rootIntent != null && rootIntent.getComponent() != null
+                && SoloActivity.class.getName().equals(rootIntent.getComponent().getClassName())) {
+            stopSelf();
+        }
+    }
+
+    /** 設定の画面で変えた明るさを、すぐに反映する。 */
+    private final SharedPreferences.OnSharedPreferenceChangeListener settings =
+            new SharedPreferences.OnSharedPreferenceChangeListener() {
+        @Override public void onSharedPreferenceChanged(SharedPreferences p, String key) {
+            if (Exposure.KEY.equals(key)) {
+                camera.setExposure(p.getInt(key, Exposure.DEFAULT));
+                cabin.setExposure(p.getInt(key, Exposure.DEFAULT));
+            }
+            if (CameraHud.KEY.equals(key)) {
+                Health.event("HUD mode=" + CameraHud.mode(p));
+                if (pane != null) pane.setHud(CameraHud.mode(p));
+            }
+        }
+    };
     private final Runnable closeMenu = new Runnable() {
         @Override public void run() { hideMenu(); }
     };
@@ -167,8 +255,25 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         }, new Weather.Listener() {
             @Override public void onWeather() { showWeather(); }
         });
-        camera = new DriveCamera(this, handler, new DriveCamera.Listener() {
+        cabin = new DriveCamera(this, handler, true, new DriveCamera.Listener() {
             @Override public void onState(boolean recording, String message) {
+                Health.event("CABIN record=" + recording + " size=" + cabin.recordSize()
+                        + " message=" + message);
+                handler.removeCallbacks(retryCabin);
+                cabinRecording = recording;
+                if (message.isEmpty()) {
+                    if (recording) cabinRetries = 0;
+                } else if (cabinRetries++ < MAX_RETRY) {
+                    handler.postDelayed(retryCabin, RETRY_MS);
+                }
+                if (pane != null) pane.setCabinState(cabin.size(), message);
+            }
+        });
+        cabin.setQuality(QualityPolicy.Level.HD);
+        camera = new DriveCamera(this, handler, false, new DriveCamera.Listener() {
+            @Override public void onState(boolean recording, String message) {
+                Health.event("RECORD on=" + recording + " size=" + camera.recordSize()
+                        + " message=" + message);
                 handler.removeCallbacks(retryRecord);
                 handler.removeCallbacks(stable);
                 if (recording) {
@@ -179,11 +284,23 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                     else recordOn = false;
                 }
                 if (pane != null) pane.setState(camera.size(), message);
+                boolean changed = recordingNow != recording;
                 recordingNow = recording;
+                if (changed) {
+                    getSystemService(NotificationManager.class).notify(1, notification());
+                }
                 recordFailed = !message.isEmpty();
                 showCameraButtons();
             }
         });
+        running = this;
+        Health.event("OVERLAY start");
+        Health.source(new Supplier<String>() {
+            @Override public String get() { return stateLine(); }
+        });
+        camera.setExposure(prefs.getInt(Exposure.KEY, Exposure.DEFAULT));
+        cabin.setExposure(prefs.getInt(Exposure.KEY, Exposure.DEFAULT));
+        prefs.registerOnSharedPreferenceChangeListener(settings);
         build();
         addWindow();
         startLocation();
@@ -193,9 +310,39 @@ public class OverlayService extends Service implements LocationListener, Runnabl
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && STOP_RECORD.equals(intent.getAction())) {
+            // 丸いボタンが隠れているときも止められるように、通知から届く。隠した画面は出さない。
+            Health.event("RECORD stop from notification");
+            started = true;
+            if (camera != null) setRecord(false);
+            else stopSelf();
+            return START_NOT_STICKY;
+        }
         // アイコンを押したときは、隠れたままにならないように必ず出し直す。
-        state.start();
+        if (root == null) return START_NOT_STICKY;
+        boolean solo = intent != null && SOLO.equals(intent.getAction());
+        handler.removeCallbacks(endOpening);
+        if (solo != state.solo() && pane != null) {
+            // カメラの場所が変わるので、一度閉じる。録画だけは続ける。
+            hidePane();
+            refreshCamera();
+        }
+        if (!solo) {
+            // CarPlay が開く間の知らせでは、左の画面を閉じない。それより後は、今までどおり小さくする。
+            state.startOpen();
+            handler.postDelayed(endOpening, OPENING_MS);
+        } else if (state.solo()) {
+            // 単体版に戻っただけなら、カメラを消した状態などはそのままにする。
+            state.soloVisible(soloShown);
+        } else {
+            state.startSolo(soloShown);
+        }
+        Health.event("OPEN solo=" + solo);
+        // CarPlay版に切り替えたら、車内カメラは止める。
+        if (!state.solo()) refreshCabin();
+        applyLayout();
         applyVisibility();
+        getSystemService(NotificationManager.class).notify(1, notification());
         // ドラレコなので、開いたら自動で録画する。手動で止めた後に、この回で勝手には再開しない。
         if (!started && camera != null) {
             started = true;
@@ -207,12 +354,18 @@ public class OverlayService extends Service implements LocationListener, Runnabl
 
     @Override
     public void onDestroy() {
+        if (running == this) running = null;
+        prefs.unregisterOnSharedPreferenceChangeListener(settings);
+        Health.event("OVERLAY stop");
+        Health.source(null);
         handler.removeCallbacksAndMessages(null);
         if (weather != null) weather.stop();
         locations.removeUpdates(this);
         if (probe != null) unregisterReceiver(probe);
+        if (compass != null) prefs.edit().putFloat("heading", compass.heading()).apply();
         hidePane();
         if (camera != null) camera.close();
+        if (cabin != null) cabin.close();
         dropMusic();
         dropAma();
         if (root != null && root.getParent() != null) windows.removeViewImmediate(root);
@@ -225,14 +378,22 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private Notification notification() {
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, "左側の表示", NotificationManager.IMPORTANCE_LOW));
-        return new Notification.Builder(this, CHANNEL)
+        Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
-                .setContentTitle("ダッシュボードを左に表示中")
-                .setContentText("消すときは、丸いボタンのメニューから「閉じる」を押します")
+                .setContentTitle(recordingNow ? "録画しています" : state.solo() ? "単体版を表示中" : "ダッシュボードを左に表示中")
+                .setContentText(state.solo() ? "終わるときは、単体版の ✕ を押します"
+                        : "消すときは、丸いボタンのメニューから「閉じる」を押します")
                 .setContentIntent(PendingIntent.getActivity(this, 0,
-                        new Intent(this, SideActivity.class), PendingIntent.FLAG_IMMUTABLE))
-                .setOngoing(true)
-                .build();
+                        new Intent(this, state.solo() ? SoloActivity.class : SideActivity.class),
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .setOngoing(true);
+        if (recordingNow) {
+            b.addAction(new Notification.Action.Builder(null, "録画を停止",
+                    PendingIntent.getService(this, 1,
+                            new Intent(this, OverlayService.class).setAction(STOP_RECORD),
+                            PendingIntent.FLAG_IMMUTABLE)).build());
+        }
+        return b.build();
     }
 
     private void addWindow() {
@@ -343,12 +504,17 @@ public class OverlayService extends Service implements LocationListener, Runnabl
 
     private void onZlink(String status) {
         lastStatus = status;
-        if (!state.status(status)) return;
+        // CarPlay が切れた時刻を調べるため。通話と Siri の知らせは残さない。
+        if ("CONNECTED".equals(status) || "DISCONNECT".equals(status)
+                || "MAIN_PAGE_SHOW".equals(status) || "MAIN_PAGE_HIDDEN".equals(status)) {
+            Health.event("ZLINK " + status);
+        }
         if ("PHONE_CALL_ON".equals(status)) {
             // 通話が終わっても、自動では再生しない。
             pause(ama);
             pause(music);
         }
+        if (!state.status(status)) return;
         applyVisibility();
     }
 
@@ -365,8 +531,10 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (full) lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         else lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         windows.updateViewLayout(root, lp);
+        applyTyping();
         // 左の画面を開いていても、丸いボタンは右端に残す。隠すのは、通話中やCarPlayを離れたときだけ。
-        ball.setVisibility(mode == PanelState.Mode.HIDDEN ? View.GONE : View.VISIBLE);
+        // 単体版では、同じ操作が左の画面にあるので出さない。
+        ball.setVisibility(mode == PanelState.Mode.HIDDEN || state.solo() ? View.GONE : View.VISIBLE);
         menuLeft.setText(full ? "左をしまう" : "左を開く");
         showCameraButtons();
     }
@@ -384,15 +552,23 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (want == (pane != null)) return;
         if (!want) {
             hidePane();
-            camera.update(0, null, recordOn);
+            refreshCamera();
             return;
         }
-        pane = new CameraPane(this, Math.floorMod(prefs.getInt("camera_hud", 0), 3),
+        pane = new CameraPane(this, CameraHud.mode(prefs), state.solo(),
+                prefs.getBoolean(CABIN_MAIN, false), prefs.getBoolean(CABIN_SMALL, true),
                 new CameraPane.Listener() {
-            @Override public void onHudMode(int mode) {
-                prefs.edit().putInt("camera_hud", mode).apply();
+            @Override public void onCabinSurface(android.graphics.SurfaceTexture t) {
+                cabinTexture = t;
+                if (t != null && pane != null) refreshCabin();
             }
-
+            @Override public void onTom(android.graphics.Bitmap still) { keepTom(still); }
+            @Override public void onDoubleTap() { toggleFull(); }
+            @Override public void onView(boolean cabinMain, boolean small) {
+                prefs.edit().putBoolean(CABIN_MAIN, cabinMain)
+                        .putBoolean(CABIN_SMALL, small).apply();
+                Health.event("VIEW cabinMain=" + cabinMain + " small=" + small);
+            }
             @Override public void onSurface(android.graphics.SurfaceTexture t) {
                 texture = t;
                 if (t != null && pane != null) camera.update(0, t, recordOn);
@@ -401,7 +577,16 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         pane.setState(null, "カメラを開いています…");
         paneWindow = new OwnLayout(this, touches);
         paneWindow.addView(pane, new LinearLayout.LayoutParams(FILL, FILL));
-        WindowManager.LayoutParams lp = params(MAP_X, MAP_Y, MAP_W, MAP_H);
+        int[] r = state.solo() ? SOLO_CAMERA : new int[] {MAP_X, MAP_Y, MAP_W, MAP_H};
+        if (state.solo()) {
+            pane.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View v, Outline o) {
+                    o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(20));
+                }
+            });
+            pane.setClipToOutline(true);
+        }
+        WindowManager.LayoutParams lp = params(r[0], r[1], r[2], r[3]);
         lp.setTitle("DashboardCamera");
         windows.addView(paneWindow, lp);
         // カメラの後ろに隠れないように、ボタンとメニューを上に出し直す。
@@ -413,10 +598,27 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     }
 
     private android.graphics.SurfaceTexture texture;
+    /** 単体版のカメラを、画面全体に広げているか。CarPlay版では地図を隠すので広げない。 */
+    private boolean full;
+
+    private void toggleFull() {
+        if (paneWindow == null || !state.solo()) return;
+        full = !full;
+        int[] r = full ? new int[] {0, 0, 1920, 720} : SOLO_CAMERA;
+        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) paneWindow.getLayoutParams();
+        WindowManager.LayoutParams to = params(r[0], r[1], r[2], r[3]);
+        lp.x = to.x;
+        lp.y = to.y;
+        lp.width = to.width;
+        lp.height = to.height;
+        windows.updateViewLayout(paneWindow, lp);
+        Health.event("VIEW full=" + full);
+    }
 
     private void setRecord(boolean on) {
         recordOn = on;
         retries = 0;
+        cabinRetries = 0;
         handler.removeCallbacks(retryRecord);
         handler.removeCallbacks(health);
         if (!on) {
@@ -430,6 +632,41 @@ public class OverlayService extends Service implements LocationListener, Runnabl
 
     private void refreshCamera() {
         camera.update(0, pane != null ? texture : null, recordOn);
+        refreshCabin();
+    }
+
+    private void refreshCabin() {
+        handler.removeCallbacks(retryCabin);
+        boolean solo = state.solo();
+        cabin.update(1, solo && pane != null ? cabinTexture : null, solo && recordOn);
+    }
+
+    private static final long STILL_MS = 10000;
+    private long stillAt = -STILL_MS;
+
+    /** トムくんの場面を残す。動画は今の1分を移し、写真は10秒に1枚まで。 */
+    private void keepTom(android.graphics.Bitmap still) {
+        File base = getExternalFilesDir("tom");
+        if (base == null) return;
+        if (cabin.keep(base)) Health.event("TOM video kept");
+        long now = SystemClock.elapsedRealtime();
+        if (now - stillAt < STILL_MS) return;
+        stillAt = now;
+        final android.graphics.Bitmap copy = still.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+        final File out = new File(base, "tom-"
+                + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".jpg");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try (java.io.FileOutputStream s = new java.io.FileOutputStream(out)) {
+                    copy.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, s);
+                    TomShots.trim(out.getParentFile(), TomShots.MAX_BYTES);
+                    Health.event("TOM still saved");
+                } catch (java.io.IOException e) {
+                    Health.error("tom still", e);
+                }
+                copy.recycle();
+            }
+        }).start();
     }
 
     private void readHealth() {
@@ -437,11 +674,14 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         getSystemService(ActivityManager.class).getMemoryInfo(memory);
         freeMb = (int) (memory.availMem >> 20);
         lowMemory = memory.lowMemory;
-        thermal = getSystemService(PowerManager.class).getCurrentThermalStatus();
+        thermal = Heat.level(getSystemService(PowerManager.class).getCurrentThermalStatus(),
+                Health.vitals().temp);
     }
 
     /** 画質を変えると、録画は新しいファイルに分かれ、その間の短い時間は録画されない。 */
     private void applyQuality(QualityPolicy.Level level) {
+        Health.event("QUALITY " + level + " freeMb=" + freeMb + " low=" + lowMemory
+                + " thermal=" + thermal);
         if (level == QualityPolicy.Level.STOP) {
             // ナビの動作を優先して止める。カメラを出していれば、表示だけ続ける。
             recordOn = false;
@@ -456,9 +696,13 @@ public class OverlayService extends Service implements LocationListener, Runnabl
 
     private void hidePane() {
         texture = null;
+        full = false;
+        cabinTexture = null;
+        handler.removeCallbacks(retryCabin);
         if (pane == null) return;
         // 映像の出口がなくなる前に、カメラを止める。
         if (camera != null) camera.close();
+        if (cabin != null) cabin.close();
         pane.release();
         pane = null;
         windows.removeViewImmediate(paneWindow);
@@ -467,8 +711,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
 
     private void showCameraButtons() {
         if (cameraButton == null || menuCamera == null) return;
-        String cam = pane != null ? "地図へ" : "カメラへ";
-        String rec = recordingNow ? "■ 停止" : recordFailed ? "録画できません" : "● 録画";
+        String cam = pane == null ? "カメラへ" : state.solo() ? "予定へ" : "地図へ";
+        String rec = recordingNow ? "■ 停止" : recordFailed ? "録画不可" : "● 録画";
         int color = recordingNow ? 0xFFFF5A5A : skin.text;
         cameraButton.setText(cam);
         menuCamera.setText(cam);
@@ -485,11 +729,20 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         ballText.setTextColor(recordingNow ? 0xFFFFFFFF : skin.accent);
     }
 
+    /** ログにも残すので、位置・速度・通話の状態は入れない。 */
+    private String stateLine() {
+        return "camera=" + (pane != null) + " recording=" + recordingNow
+                + " quality=" + policy.level() + " size=" + camera.recordSize()
+                + " ai=" + (pane == null ? "off" : pane.aiState())
+                + " view=" + (pane == null ? "off" : pane.viewState())
+                + " cabinRecording=" + cabinRecording
+                + " page=" + page + " ama=" + (ama != null) + " music=" + (music != null);
+    }
+
     /** 確認用。項目の名前と、出しているかどうかだけを出す。 */
     @Override
     protected void dump(FileDescriptor fd, PrintWriter out, String[] args) {
-        out.println(state + " camera=" + (pane != null) + " recording=" + recordingNow + " quality=" + policy.level()
-                + " size=" + camera.recordSize() + " ai=" + (pane == null ? "off" : pane.aiState()) + " freeMb=" + freeMb + " thermal=" + thermal
+        out.println(state + " " + stateLine() + " freeMb=" + freeMb + " thermal=" + thermal
                 + " last=" + lastStatus);
         if (probe != null) out.println(probe.summary());
     }
@@ -516,7 +769,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         pages[MUSIC].addView(musicNote, new FrameLayout.LayoutParams(FILL, FILL));
         root.addView(stage, new LinearLayout.LayoutParams(FILL, 0, 1f));
 
-        LinearLayout bar = new LinearLayout(this);
+        LinearLayout bar = tabBar = new LinearLayout(this);
         bar.setPadding(dp(6), 0, dp(6), dp(2));
         String[] names = {"時計", "HUD", "天ノ音", "音楽"};
         for (int i = 0; i < names.length; i++) {
@@ -536,24 +789,38 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             v.setTextColor(skin.text);
             v.setTextSize(15);
             v.setBackground(skin.card(dp(12)));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(88), dp(40));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(76), dp(40));
             lp.setMarginStart(dp(4));
             bar.addView(v, lp);
         }
+        TextView gear = tab("⚙", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startActivity(new Intent(OverlayService.this, SettingsActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            }
+        });
+        gear.setTextSize(20);
+        gear.setContentDescription("設定");
+        bar.addView(gear, new LinearLayout.LayoutParams(dp(42), dp(40)));
         TextView close = tab("✕", new View.OnClickListener() {
             @Override public void onClick(View v) {
+                if (state.solo()) {
+                    SoloActivity.close();
+                    stopSelf();
+                    return;
+                }
                 state.shrink();
                 applyVisibility();
             }
         });
-        close.setContentDescription("左の画面をしまって、丸いボタンにする");
-        bar.addView(close, new LinearLayout.LayoutParams(dp(48), dp(40)));
+        close.setContentDescription("CarPlay版では丸いボタンにしまう。単体版では録画も止めて終わる");
+        bar.addView(close, new LinearLayout.LayoutParams(dp(42), dp(40)));
         root.addView(bar);
         show(CLOCK);
     }
 
     private View clockPage() {
-        LinearLayout row = new LinearLayout(this);
+        LinearLayout row = clockRow = new LinearLayout(this);
         row.setPadding(dp(6), dp(8), dp(6), dp(4));
         LinearLayout left = card();
         clock = big(left, 60, skin.text);
@@ -563,6 +830,15 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         LinearLayout right = card();
         right.addView(label("GPS の速度", 13, skin.sub));
         speed = big(right, 40, skin.accent);
+        compass = new CompassView(this, skin.text, skin.accent);
+        compass.restore(prefs.getFloat("heading", Float.NaN));
+        // 縦に並べると速度の場所がなくなるので、方位と速度は横に並べる。
+        LinearLayout line = new LinearLayout(this);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        right.removeView(speed);
+        line.addView(compass, new LinearLayout.LayoutParams(0, dp(90), 1.3f));
+        line.addView(speed, new LinearLayout.LayoutParams(0, FILL, 1f));
+        right.addView(line, new LinearLayout.LayoutParams(FILL, 0, 1f));
         sky = label("", 16, skin.text);
         right.addView(sky);
         right.addView(label("Open-Meteo.com", 10, skin.sub));
@@ -581,6 +857,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (index == AMA) openAma();
         if (index == MUSIC) openMusic();
         else if (music != null) handler.postDelayed(closeIdleMusic, MUSIC_IDLE_MS);
+        applyTyping();
         showWeather();
     }
 
@@ -610,6 +887,11 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         try {
             music = Music.create(this, new Music.Listener() {
                 @Override public void onMessage(String m) {
+                    if ("navi:url:on".equals(m) || "navi:url:off".equals(m)) {
+                        urlOpen = m.endsWith(":on");
+                        applyTyping();
+                        return;
+                    }
                     boolean playing = "navi:play".equals(m);
                     if (!playing && !"navi:stop".equals(m)) {
                         shareVolume(m, music, ama);
@@ -633,6 +915,26 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         }
     }
 
+    /** スペースミュージックで、URLの追加を開いているか。 */
+    private boolean urlOpen;
+
+    /**
+     * 単体版でURLの追加を開いている間だけ、キーボードを使えるようにする。
+     * CarPlay版では、CarPlay への入力を奪わないように、いつも使えないままにする。
+     */
+    private void applyTyping() {
+        if (root == null || root.getParent() == null) return;
+        boolean typing = urlOpen && music != null && page == MUSIC && state.solo()
+                && state.mode() == PanelState.Mode.FULL;
+        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) root.getLayoutParams();
+        int flags = typing ? lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                : lp.flags | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        if (flags == lp.flags) return;
+        lp.flags = flags;
+        lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
+        windows.updateViewLayout(root, lp);
+    }
+
     private void musicFailed() {
         handler.post(new Runnable() {
             @Override public void run() {
@@ -649,6 +951,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         musicPlaying = false;
         destroy(music);
         music = null;
+        urlOpen = false;
+        applyTyping();
     }
 
     private void destroy(WebView web) {
@@ -696,10 +1000,16 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         boolean fresh = last != null && last.hasSpeed() && SystemClock.elapsedRealtime()
                 - last.getElapsedRealtimeNanos() / 1000000L <= STALE_MS;
         if (page == HUD) hud.invalidate();
+        float bearing = drive.bearing(SystemClock.elapsedRealtime());
+        // 電源が急に切れても残るように、向きが大きく変わったら保存する。
+        if (Math.abs(bearing % 360 - prefs.getFloat("heading", -999)) >= 20) {
+            prefs.edit().putFloat("heading", bearing % 360).apply();
+        }
+        compass.set(bearing);
         if (pane != null) {
             readHealth();
-            pane.allowAi(!lowMemory && freeMb >= AI_MIN_MB && thermal < QualityPolicy.WARM);
-            pane.tick(drive.kmh(SystemClock.elapsedRealtime()), recordingNow);
+            pane.allowAi(aiGate.check(SystemClock.elapsedRealtime(), freeMb, lowMemory, thermal));
+            pane.tick(drive.kmh(SystemClock.elapsedRealtime()), recordingNow, freeMb);
         }
         set(clock, time.format(now));
         set(day, date.format(now));

@@ -9,28 +9,39 @@ import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.view.View;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 /**
  * カメラの映像に重ねる表示。画面だけに出し、録画には入れない。
- * 人（ピンク）と車など（水色）を、AIが見つけたときだけ丸で追いかける。
- * 見逃しや間違いがある。丸がなくても、安全という意味ではない。中央の照準は飾り。
+ * 人（ピンク）、バイクと自転車（緑）、車など（水色）を、AIが見つけたときだけ、ロックオンのような印で追いかける。
+ * 見逃しや間違いがある。印がなくても、安全という意味ではない。警告には使わない。
  */
 class CameraHud extends View {
     static final int FULL = 0, SIMPLE = 1, OFF = 2;
+    static final String[] NAMES = {"フル（AIあり）", "シンプル", "オフ"};
+    /** タップで変えていた前の版の設定は使わず、最初はフルにする。 */
+    static final String KEY = "camera_hud_choice";
+
+    static int mode(android.content.SharedPreferences prefs) {
+        int saved = prefs.getInt(KEY, FULL);
+        return saved >= FULL && saved <= OFF ? saved : FULL;
+    }
 
     private static final int CYAN = 0xFF4DF3FF;
     private static final int PINK = 0xFFFF4FA3;
+    /** バイクと自転車の色。信号の色や、進んでよいという意味ではない。 */
+    private static final int GREEN = 0xFF5CFF8A;
 
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** 人の上の印。影を付けると黒くにじむので、影なしで描く。 */
+    private final Paint cell = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final RectF oval = new RectF();
+    /** 四隅の枠の線（8本 × 始点と終点）。 */
+    private final float[] lines = new float[32];
     private final float d;
-    private final SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.JAPAN);
 
     int mode = FULL;
     boolean recording;
@@ -38,93 +49,176 @@ class CameraHud extends View {
     /** AIが動いていて、新しい結果があるときだけ true。 */
     boolean aiOn;
     final Tracker tracker = new Tracker();
+    /** 分からない値は -1。0 ではなく「--」と出す。 */
+    int fps = -1, freeMb = -1;
+    Health.Vitals vitals = Health.Vitals.NONE;
 
     CameraHud(Context context) {
         super(context);
         d = getResources().getDisplayMetrics().density;
         line.setStyle(Paint.Style.STROKE);
+        line.setStrokeCap(Paint.Cap.SQUARE);
         fill.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         // 映像が明るくても見えるように、影を付ける。
         fill.setShadowLayer(3 * d, 0, 0, 0xFF000000);
-        line.setShadowLayer(2 * d, 0, 0, 0x99000000);
+        // 線には影を付けない。大きさが変わる線に影を付けると、そのたびに影の画像が作られてたまり、
+        // メモリが数百MB増えてAIが止まった（v0.37、v0.38）。代わりに、黒い線を下に重ねる。
     }
+
+    /** 左右を交互に調べるので、1周（熱いときは約1.4秒）と、信号と計算の時間を過ぎても見つからなければ、薄くする。 */
+    private static final long FRESH_MS = 2300, FADE_MS = 1200;
+    private static final float FAINT = 0.3f;
 
     @Override
     protected void onDraw(Canvas c) {
         if (mode == OFF) return;
         float w = getWidth(), h = getHeight(), m = 12 * d;
+        line.setAlpha(255);
         corners(c, m, w, h);
 
         fill.setColor(CYAN);
-        fill.setTextSize(30 * d);
-        fill.setTextAlign(Paint.Align.RIGHT);
-        c.drawText(time.format(new Date()), w - m - 14 * d, m + 38 * d, fill);
         if (!Float.isNaN(kmh)) {
+            fill.setTextSize(30 * d);
             fill.setTextAlign(Paint.Align.LEFT);
-            c.drawText(String.format(Locale.US, "%.0f km/h", kmh), m + 14 * d, h - m - 16 * d, fill);
+            c.drawText(String.format(Locale.US, "%.0f km/h", kmh), m + 48 * d, m + 36 * d, fill);
         }
         if (recording) {
             fill.setColor(0xFFFF3B30);
             c.drawCircle(m + 24 * d, m + 26 * d, 8 * d, fill);
         }
         if (mode != FULL) return;
-        reticle(c, w / 2, h / 2, Math.min(w, h) * 0.12f);
 
-        int people = 0, vehicles = 0;
+        int people = 0, bikes = 0, vehicles = 0;
         if (aiOn) {
-            List<Tracker.Track> tracks = tracker.visible(SystemClock.elapsedRealtime());
-            for (Tracker.Track t : tracks) {
-                if (t.kind == Detection.PERSON) people++;
+            long now = SystemClock.elapsedRealtime();
+                        List<Tracker.Track> tracks = tracker.visible(now);
+            // 人とバイクを見落としにくいように、車、バイク、人の順に描いて上に重ねる。
+            int[] order = {Detection.VEHICLE, Detection.BIKE, Detection.PERSON};
+            for (int kind : order) for (Tracker.Track t : tracks) {
+                if (t.kind != kind) continue;
+                if (kind == Detection.PERSON) people++;
+                else if (kind == Detection.BIKE) bikes++;
                 else vehicles++;
-                target(c, t, w, h);
+                long age = t.age(now);
+                target(c, t, age, t.unseen(now), w, h);
             }
-            // 丸があるときだけ、滑らかに動かす。
-            if (!tracks.isEmpty()) postInvalidateDelayed(50);
+            // 印があるときだけ動かす。枠が縮む短い間だけ、細かく描き直す。
+            if (!tracks.isEmpty()) postInvalidateDelayed(33);
         }
-        meter(c, m + 24 * d, h, aiOn ? people : -1, PINK, true);
-        meter(c, w - m - 24 * d, h, aiOn ? vehicles : -1, CYAN, false);
+        // 下のほうはハンドルで隠れるので、数字は上に置く。
+        counter(c, w / 2 - 80 * d, m + 22 * d, aiOn ? people : -1, Detection.PERSON);
+        counter(c, w / 2, m + 22 * d, aiOn ? bikes : -1, Detection.BIKE);
+        counter(c, w / 2 + 80 * d, m + 22 * d, aiOn ? vehicles : -1, Detection.VEHICLE);
+        stats(c, w - m - 16 * d, m + 26 * d);
     }
 
-    /** 見つけたものを囲む丸。 */
-    private void target(Canvas c, Tracker.Track t, float w, float h) {
-        float x = (t.left + t.right) / 2 * w, y = (t.top + t.bottom) / 2 * h;
-        float r = Math.max((t.right - t.left) * w, (t.bottom - t.top) * h) / 2;
-        r = Math.max(18 * d, Math.min(r, h * 0.45f));
-        line.setColor(t.kind == Detection.PERSON ? PINK : CYAN);
-        line.setStrokeWidth(2.5f * d);
-        oval.set(x - r, y - r, x + r, y + r);
-        for (int a = 20; a < 360; a += 90) c.drawArc(oval, a, 50, false, line);
-        float tick = 8 * d;
-        c.drawLine(x - r - tick, y, x - r, y, line);
-        c.drawLine(x + r, y, x + r + tick, y, line);
-        c.drawLine(x, y - r - tick, x, y - r, line);
-        c.drawLine(x, y + r, x, y + r + tick, line);
+    /** 本体全体の様子。 */
+    private void stats(Canvas c, float x, float y) {
+        String[] rows = {
+            "FPS " + value(fps, "") + "   CPU " + value(vitals.cpu, "%"),
+            "TEMP " + value(vitals.temp, "°C"),
+            "RAM FREE " + (freeMb < 0 ? "--" : String.format(Locale.US, "%.1f GB", freeMb / 1024f)),
+        };
+        fill.setColor(CYAN);
+        fill.setTextSize(13 * d);
+        fill.setTextAlign(Paint.Align.RIGHT);
+        for (int i = 0; i < rows.length; i++) c.drawText(rows[i], x, y + i * 17 * d, fill);
     }
 
-    /** 見つけた数のメーター（10まで）。AIが止まっているときは 0 ではなく「--」にする。 */
-    private void meter(Canvas c, float x, float h, int count, int color, boolean person) {
-        float cellW = 16 * d, cellH = 10 * d, gap = 4 * d;
-        float total = 10 * cellH + 9 * gap, top = (h - total) / 2;
-        for (int i = 0; i < 10; i++) {
-            float y = top + i * (cellH + gap);
-            fill.setColor(10 - i <= count ? color : 0x40FFFFFF);
-            c.drawRect(x - cellW / 2, y, x + cellW / 2, y + cellH, fill);
+    private static String value(int v, String unit) { return v < 0 ? "--" : v + unit; }
+
+    private int segment(int k, float x1, float y1, float x2, float y2) {
+        lines[k] = x1;
+        lines[k + 1] = y1;
+        lines[k + 2] = x2;
+        lines[k + 3] = y2;
+        return k + 4;
+    }
+
+    private static int color(int kind) {
+        return kind == Detection.PERSON ? PINK : kind == Detection.BIKE ? GREEN : CYAN;
+    }
+
+    /** 見つけた形に合わせた枠。大きい枠が縮んで合い、そのあとは点滅も回転もしない。文字は出さない。 */
+    private void target(Canvas c, Tracker.Track t, long age, long unseen, float w, float h) {
+        float l = t.left * w, r = t.right * w, top = t.top * h, b = t.bottom * h;
+        float cx = (l + r) / 2, cy = (top + b) / 2;
+        boolean person = t.kind == Detection.PERSON;
+        // 車より小さくて気づきにくいので、人とバイクは目立たせる。
+        boolean marked = t.kind != Detection.VEHICLE;
+        // 少し外側に描いて、人や車そのものを隠さない。小さすぎると見えないので、下限を決める。
+        float min = (marked ? 11 : 9) * d;
+        float hw = Math.max(min * (person ? 0.7f : 1), (r - l) / 2 + 3 * d);
+        float hh = Math.max(min, (b - top) / 2 + 3 * d);
+        float scale = LockOn.scale(age);
+        hw *= scale;
+        hh *= scale;
+
+        float fade = Math.max(0, Math.min(1, (unseen - FRESH_MS) / (float) FADE_MS));
+        int alpha = Math.round(255 * (1 - fade * (1 - FAINT)));
+        line.setColor(color(t.kind));
+        line.setAlpha(alpha);
+        boolean small = Math.max(hw, hh) < 22 * d;
+        line.setStrokeWidth((marked ? 3f : small ? 1.5f : 2.2f) * d);
+
+        // 四隅だけの枠。遠くの小さいものは、短い線だけにする。
+        float corner = Math.max(4 * d, Math.min(Math.min(hw, hh) * 0.55f, 20 * d));
+        int k = 0;
+        for (int i = 0; i < 4; i++) {
+            float sx = i % 2 == 0 ? -1 : 1, sy = i < 2 ? -1 : 1;
+            float px = cx + sx * hw, py = cy + sy * hh;
+            k = segment(k, px - sx * corner, py, px, py);
+            k = segment(k, px, py, px, py - sy * corner);
         }
-        fill.setColor(color);
-        float y = top - 16 * d;
-        if (person) {
-            c.drawCircle(x, y - 10 * d, 4 * d, fill);
-            oval.set(x - 6 * d, y - 4 * d, x + 6 * d, y + 14 * d);
+        int color = line.getColor();
+        float thick = line.getStrokeWidth();
+        line.setColor(0xFF000000);
+        line.setAlpha(Math.round(alpha * 0.6f));
+        line.setStrokeWidth(thick + 2 * d);
+        c.drawLines(lines, 0, k, line);
+        line.setColor(color);
+        line.setStrokeWidth(thick);
+        c.drawLines(lines, 0, k, line);
+        // 人とバイクは、小さくても気づけるように、上に逆三角形を付ける。
+        if (marked && LockOn.locked(age)) {
+            float y = cy - hh - 4 * d;
+            path.reset();
+            path.moveTo(cx, y);
+            path.lineTo(cx - 5 * d, y - 8 * d);
+            path.lineTo(cx + 5 * d, y - 8 * d);
+            path.close();
+            cell.setColor(color(t.kind));
+            cell.setAlpha(alpha);
+            c.drawPath(path, cell);
+        }
+        line.setAlpha(255);
+    }
+
+    /** 見つけた数。AIが止まっているときは 0 ではなく「--」にする。数えられなかったものもある。 */
+    private void counter(Canvas c, float x, float y, int count, int kind) {
+        fill.setColor(color(kind));
+        float ix = x - 16 * d;
+        if (kind == Detection.BIKE) {
+            line.setColor(GREEN);
+            line.setStrokeWidth(2 * d);
+            c.drawCircle(ix - 7 * d, y + 3 * d, 5 * d, line);
+            c.drawCircle(ix + 7 * d, y + 3 * d, 5 * d, line);
+            c.drawLine(ix - 7 * d, y + 3 * d, ix, y - 6 * d, line);
+            c.drawLine(ix, y - 6 * d, ix + 7 * d, y + 3 * d, line);
+            c.drawLine(ix, y - 6 * d, ix + 5 * d, y - 9 * d, line);
+        } else if (kind == Detection.PERSON) {
+            c.drawCircle(ix, y - 8 * d, 4 * d, fill);
+            oval.set(ix - 6 * d, y - 3 * d, ix + 6 * d, y + 15 * d);
             c.drawArc(oval, 180, 180, true, fill);
         } else {
-            c.drawRect(x - 10 * d, y - 4 * d, x + 10 * d, y + 3 * d, fill);
-            c.drawRect(x - 6 * d, y - 10 * d, x + 6 * d, y - 4 * d, fill);
-            c.drawCircle(x - 6 * d, y + 4 * d, 3 * d, fill);
-            c.drawCircle(x + 6 * d, y + 4 * d, 3 * d, fill);
+            c.drawRect(ix - 10 * d, y - 3 * d, ix + 10 * d, y + 4 * d, fill);
+            c.drawRect(ix - 6 * d, y - 9 * d, ix + 6 * d, y - 3 * d, fill);
+            c.drawCircle(ix - 6 * d, y + 5 * d, 3 * d, fill);
+            c.drawCircle(ix + 6 * d, y + 5 * d, 3 * d, fill);
         }
-        fill.setTextSize(18 * d);
-        fill.setTextAlign(Paint.Align.CENTER);
-        c.drawText(count < 0 ? "--" : String.valueOf(count), x, top + total + 22 * d, fill);
+        fill.setTextSize(24 * d);
+        fill.setTextAlign(Paint.Align.LEFT);
+        c.drawText(count < 0 ? "--" : String.valueOf(count), x + 2 * d, y + 8 * d, fill);
     }
 
     private void corners(Canvas c, float m, float w, float h) {
@@ -142,16 +236,5 @@ class CameraHud extends View {
             line.setColor(right == bottom ? CYAN : PINK);
             c.drawPath(path, line);
         }
-    }
-
-    private void reticle(Canvas c, float x, float y, float r) {
-        oval.set(x - r, y - r, x + r, y + r);
-        line.setStrokeWidth(2 * d);
-        line.setColor(CYAN);
-        for (int a = 15; a < 360; a += 90) c.drawArc(oval, a, 60, false, line);
-        float g = 5 * d;
-        line.setStrokeWidth(1.5f * d);
-        c.drawLine(x - g, y, x + g, y, line);
-        c.drawLine(x, y - g, x, y + g, line);
     }
 }
