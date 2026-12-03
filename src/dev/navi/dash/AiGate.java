@@ -12,6 +12,8 @@ class AiGate {
 
     private boolean on, stopped;
     private long stoppedAt;
+    /** 止めている理由（画面の札とログに出す）。動いているときは空。 */
+    String reason = "";
 
     boolean check(long now, int freeMb, boolean low, int thermal) {
         boolean safe = !low && thermal < QualityPolicy.WARM;
@@ -20,9 +22,11 @@ class AiGate {
                 on = false;
                 stopped = true;
                 stoppedAt = now;
+                reason = thermal >= QualityPolicy.WARM ? "熱を冷ましています" : "メモリを空けています";
             }
         } else if (safe && freeMb >= START && (!stopped || now - stoppedAt >= REST_MS)) {
             on = true;
+            reason = "";
         }
         return on;
     }

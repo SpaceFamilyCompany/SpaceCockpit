@@ -679,6 +679,9 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         signalCanvas.restore();
     }
 
+    /** AIを止めている理由を、札に出す。 */
+    void setAiReason(String reason) { hud.aiReason = aiFailed ? "止まりました" : reason; }
+
     /** 熱やメモリが厳しいときは false にする。録画を優先して、AIを止める。 */
     void allowAi(boolean allowed) {
         aiAllowed = allowed && hud.mode == CameraHud.FULL && !aiFailed;

@@ -1120,6 +1120,9 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         }
     }
 
+    /** AIの門が前に開いていたか（変わったときだけログに残す）。 */
+    private boolean aiGateWas = true;
+
     @Override
     public void run() {
         Date now = new Date();
@@ -1134,7 +1137,13 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         compass.set(bearing);
         if (pane != null) {
             readHealth();
-            pane.allowAi(aiGate.check(SystemClock.elapsedRealtime(), freeMb, lowMemory, thermal));
+            boolean aiOk = aiGate.check(SystemClock.elapsedRealtime(), freeMb, lowMemory, thermal);
+            if (aiOk != aiGateWas) {
+                Health.event("AI gate " + (aiOk ? "on" : "off") + " thermal=" + thermal + " freeMb=" + freeMb + " low=" + lowMemory);
+                aiGateWas = aiOk;
+            }
+            pane.allowAi(aiOk);
+            pane.setAiReason(aiGate.reason);
             pane.tick(drive.kmh(SystemClock.elapsedRealtime()), recordingNow, freeMb);
         }
         set(clock, time.format(now));

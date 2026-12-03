@@ -84,6 +84,8 @@ class CameraHud extends View {
     int laneLevel;
     /** 車が止まっているか（映像の変わり方か、GPSの速さで見る）。止まっている間は、札に「停車中」と添える。 */
     boolean stopped;
+    /** AIを止めている理由（熱など）。空なら、立ち上がるのを待っている。 */
+    String aiReason = "";
     long laneAt = -1;
     /** 知らせの係が出した、短い文字。 */
     String notice;
@@ -442,7 +444,8 @@ class CameraHud extends View {
             if (bikes > 0) sb.append(sb.length() > 0 ? "・" : "").append("バイク ").append(bikes);
             if (vehicles > 0) sb.append(sb.length() > 0 ? "・" : "").append(people + bikes > 0 ? "車 " + vehicles : "前に車 " + vehicles + "台");
         }
-        if (stopped) sb.insert(0, sb.length() > 0 ? "停車中・" : "停車中");
+        if (!aiOn) sb.append(aiReason == null || aiReason.isEmpty() ? "準備中" : aiReason);
+        else if (stopped) sb.insert(0, sb.length() > 0 ? "停車中・" : "停車中");
         String sub = sb.toString();
         label.setTextAlign(Paint.Align.LEFT);
         label.setTextSize(15 * d);
