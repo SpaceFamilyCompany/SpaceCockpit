@@ -55,17 +55,14 @@ class CameraHud extends View {
     boolean aiOn;
     final Tracker tracker = new Tracker();
     /** カメラの上に浮かぶ部品。指で動かし、2本指で大きさを変えられる。 */
-    final WidgetPlace rec = new WidgetPlace("rec", 28, 28, WidgetPlace.LEFT, 4, 6),
-            speed = new WidgetPlace("speed", 150, 40, WidgetPlace.LEFT, 36, 4),
+    final WidgetPlace speed = new WidgetPlace("speed", 150, 40, WidgetPlace.LEFT, 36, 4),
             counts = new WidgetPlace("counts", 260, 44, WidgetPlace.CENTER, 0, 6),
             stats = new WidgetPlace("stats", 190, 56, WidgetPlace.RIGHT, 0, 0),
             radarPlace = new WidgetPlace("radar", 118, 170, WidgetPlace.LEFT, 0, 48);
     /** 押したときに先に調べる順（小さいものを先に）。 */
-    final WidgetPlace[] widgets = {rec, speed, counts, stats, radarPlace};
+    final WidgetPlace[] widgets = {speed, counts, stats, radarPlace};
     /** レーダーを長押しすると、道の上にも範囲を重ねる。 */
     boolean radarFull;
-    /** 録画の印を出すか。CarPlay版では、CarPlayの「DASH」のボタンが赤くなるので出さない。 */
-    boolean showRec = true;
     /** 本体の様子（FPS・CPU・温度・空きメモリ）。ふだんは出さない（設定で出せる）。 */
     boolean showStats;
     /** 道に重ねる表示（全画面）の濃さ（0〜255）。所長「もっと薄く」（2026-12-03）。 */
@@ -130,12 +127,7 @@ class CameraHud extends View {
             c.drawText(String.format(Locale.US, "%.0f km/h", kmh), 12 * d, 32 * d, fill);
             c.restoreToCount(save);
         }
-        if (recording && showRec) {
-            int save = enter(c, rec, w, h, m);
-            fill.setColor(0xFFFF3B30);
-            c.drawCircle(14 * d, 14 * d, 8 * d, fill);
-            c.restoreToCount(save);
-        }
+        // 録画の赤い丸は出さない。録画中かは、メニューやCarPlayの「DASH」のボタンで分かる（所長、2026-12-03）。
         if (mode != FULL) return;
 
         int people = 0, bikes = 0, vehicles = 0;

@@ -103,7 +103,6 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         addView(video);
         hud = new CameraHud(context);
         loadWidgets();
-        hud.showRec = dual;
         hud.mode = hudMode;
         addView(hud);
         note = new TextView(context);
@@ -266,7 +265,6 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             held = null;
             if (hud.mode != CameraHud.FULL) return false;
             for (WidgetPlace p : hud.widgets) {
-                if (p == hud.rec && !hud.showRec) continue;
                 if (p == hud.stats && !hud.showStats) continue;
                 if (p.hit(e.getX(), e.getY(), w, h, m, d)) { held = p; break; }
             }
