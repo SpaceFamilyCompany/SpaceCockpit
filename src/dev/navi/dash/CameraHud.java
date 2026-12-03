@@ -32,6 +32,8 @@ class CameraHud extends View {
     private static final int PINK = 0xFFFF4FA3;
     /** バイクと自転車の色。信号の色や、進んでよいという意味ではない。 */
     private static final int GREEN = 0xFF5CFF8A;
+    /** レーダーの注意（黄）と危険（赤）。距離は目安なので、見た目の補助にとどめる。 */
+    private static final int YELLOW = 0xFFFFD60A, RED = 0xFFFF3B30;
 
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -74,7 +76,6 @@ class CameraHud extends View {
         if (mode == OFF) return;
         float w = getWidth(), h = getHeight(), m = 12 * d;
         line.setAlpha(255);
-        corners(c, m, w, h);
 
         fill.setColor(CYAN);
         if (!Float.isNaN(kmh)) {
@@ -102,6 +103,7 @@ class CameraHud extends View {
                 long age = t.age(now);
                 target(c, t, age, t.unseen(now), w, h);
             }
+            radar(c, tracks, m + 100 * d, m + 150 * d, 90 * d);
             // 印があるときだけ動かす。枠が縮む短い間だけ、細かく描き直す。
             if (!tracks.isEmpty()) postInvalidateDelayed(50);
         }
@@ -172,6 +174,10 @@ class CameraHud extends View {
         }
         int color = line.getColor();
         float thick = line.getStrokeWidth();
+        // ロックオンするまでは、ひし形が回りながら縮んで、四角に合う。
+        float spin = LockOn.spin(age);
+        c.save();
+        if (spin > 0.5f) c.rotate(spin, cx, cy);
         line.setColor(0xFF000000);
         line.setAlpha(Math.round(alpha * 0.6f));
         line.setStrokeWidth(thick + 2 * d);
@@ -179,6 +185,7 @@ class CameraHud extends View {
         line.setColor(color);
         line.setStrokeWidth(thick);
         c.drawLines(lines, 0, k, line);
+        c.restore();
         // 人とバイクは、小さくても気づけるように、上に逆三角形を付ける。
         if (marked && LockOn.locked(age)) {
             float y = cy - hh - 4 * d;
@@ -221,20 +228,66 @@ class CameraHud extends View {
         c.drawText(count < 0 ? "--" : String.valueOf(count), x + 2 * d, y + 8 * d, fill);
     }
 
-    private void corners(Canvas c, float m, float w, float h) {
-        float len = 46 * d, cut = 12 * d;
-        line.setStrokeWidth(2.5f * d);
-        for (int i = 0; i < 4; i++) {
-            boolean right = i % 2 == 1, bottom = i >= 2;
-            float x = right ? w - m : m, y = bottom ? h - m : m;
-            float sx = right ? -1 : 1, sy = bottom ? -1 : 1;
-            path.reset();
-            path.moveTo(x + sx * len, y);
-            path.lineTo(x + sx * cut, y);
-            path.lineTo(x, y + sy * cut);
-            path.lineTo(x, y + sy * len);
-            line.setColor(right == bottom ? CYAN : PINK);
-            c.drawPath(path, line);
+    /**
+     * 左上の小さなレーダー。要（ox, oy）が自分の車で、上が前。見つけたものを、向きとおおよその遠さで点にする。
+     * 信号や標識が映る真ん中の上を隠さないように、左上に置く。
+     */
+    private void radar(Canvas c, List<Tracker.Track> tracks, float ox, float oy, float r) {
+        float half = Radar.HALF_DEG;
+        // 明るい空の上でも見えるように、扇の下を暗くし、線を濃くする。
+        oval.set(ox - r, oy - r, ox + r, oy + r);
+        cell.setColor(0xFF000000);
+        cell.setAlpha(110);
+        c.drawArc(oval, -90 - half, 2 * half, true, cell);
+        // 危険の範囲：黄（注意）と赤（危険）の扇を、要から重ねる。
+        zoneArc(c, ox, oy, r * (0.12f + 0.88f * Radar.CAUTION_RANGE), Radar.CAUTION_DEG, YELLOW, 70);
+        zoneArc(c, ox, oy, r * (0.12f + 0.88f * Radar.DANGER_RANGE), Radar.DANGER_DEG, RED, 110);
+        line.setStrokeWidth(1.8f * d);
+        line.setColor(CYAN);
+        line.setAlpha(200);
+        for (float k : new float[] {0.5f, 1f}) {
+            oval.set(ox - r * k, oy - r * k, ox + r * k, oy + r * k);
+            c.drawArc(oval, -90 - half, 2 * half, false, line);
         }
+        double a = Math.toRadians(half);
+        float dx = (float) Math.sin(a) * r, dy = (float) Math.cos(a) * r;
+        c.drawLine(ox, oy, ox - dx, oy - dy, line);
+        c.drawLine(ox, oy, ox + dx, oy - dy, line);
+        line.setAlpha(255);
+        // 自分の車。
+        path.reset();
+        path.moveTo(ox, oy - 7 * d);
+        path.lineTo(ox - 5 * d, oy + 3 * d);
+        path.lineTo(ox + 5 * d, oy + 3 * d);
+        path.close();
+        cell.setColor(CYAN);
+        cell.setAlpha(200);
+        c.drawPath(path, cell);
+        for (Tracker.Track t : tracks) {
+            float deg = Radar.angle((t.left + t.right) / 2), rng = Radar.range(t.bottom);
+            int zone = Radar.zone(deg, rng);
+            double ang = Math.toRadians(deg);
+            float dist = (0.12f + 0.88f * rng) * r;
+            float x = ox + (float) Math.sin(ang) * dist, y = oy - (float) Math.cos(ang) * dist;
+            // 範囲に入ったものは、点も黄か赤にして、少し大きくする。
+            cell.setColor(zone == Radar.DANGER ? RED : zone == Radar.CAUTION ? YELLOW : color(t.kind));
+            cell.setAlpha(240);
+            float s = (t.kind == Detection.VEHICLE ? 3.5f : 4.5f) * d * (zone == Radar.CLEAR ? 1 : 1.4f);
+            if (t.kind == Detection.VEHICLE) c.drawRect(x - s, y - s, x + s, y + s, cell);
+            else c.drawCircle(x, y, s, cell);
+        }
+    }
+
+
+    /** 要から、左右 deg 度・半径 radius の扇を、薄く塗って縁を描く。 */
+    private void zoneArc(Canvas c, float ox, float oy, float radius, float deg, int color, int alpha) {
+        oval.set(ox - radius, oy - radius, ox + radius, oy + radius);
+        cell.setColor(color);
+        cell.setAlpha(alpha);
+        c.drawArc(oval, -90 - deg, 2 * deg, true, cell);
+        line.setStrokeWidth(1.5f * d);
+        line.setColor(color);
+        line.setAlpha(220);
+        c.drawArc(oval, -90 - deg, 2 * deg, false, line);
     }
 }

@@ -16,8 +16,13 @@ final class XmbMath {
 
     /** 指を離したときに進む数。dx は動いた量、v は離す直前の速さ（dp/ms）。 */
     static int steps(int at, int count, float dx, float v) {
+        return steps(at, count, dx, v, STEP);
+    }
+
+    /** 種類1つの幅を指定する版（列を固定して、枠だけを動かすとき）。 */
+    static int steps(int at, int count, float dx, float v, float step) {
         float go = rubber(at, count, dx) + v * 150;
-        int s = Math.max(-MAX_STEPS, Math.min(MAX_STEPS, -Math.round(go / STEP)));
+        int s = Math.max(-MAX_STEPS, Math.min(MAX_STEPS, -Math.round(go / step)));
         return Math.max(-at, Math.min(count - 1 - at, s));
     }
 

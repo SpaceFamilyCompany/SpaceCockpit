@@ -33,6 +33,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         void onTom(Bitmap still);
         /** ダブルタップで、全画面と元の大きさを切り替える。 */
         void onDoubleTap();
+        /** 車内のカメラが上下逆に付いていると分かった。向きを覚えて、録画も直す。 */
+        void onCabinFlip(boolean flip);
     }
 
     /** 映像の下に入る日時などの文字を、画面に出さないための割合。 */
@@ -53,6 +55,21 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private TextView cabinNote, label;
     private View border;
     private Size cabinSize;
+    /** 車内のカメラを上下逆に取り付けたとき、180度回して見せる。AIと写真も同じ向きになる。 */
+    private boolean cabinFlip;
+
+    void setCabinFlip(boolean on) {
+        cabinFlip = on;
+        fit(cabin, cabinSize);
+    }
+
+    boolean cabinFlip() { return cabinFlip; }
+
+    /** 手で向きを変えたら、自動では変えない。 */
+    void stopUpright() { upright.stop(); }
+
+    private final Upright upright = new Upright();
+    private long uprightAt = -Upright.EVERY_MS;
     private String cabinMessage = "";
     private long cabinFrame = -1;
     private boolean cabinMain, small = true;
@@ -287,8 +304,13 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                 boolean road = live && video.isAvailable() && lastFrame >= 0 && !cabinMain;
                 boolean inside = dual && cabin.isAvailable() && cabinFrame >= 0
                         && at - cabinFrame < FROZEN_MS;
+                // 車内のカメラの向きは、開いてから数回だけ、3秒おきに調べる。
+                if (inside && !upright.done() && at - uprightAt >= Upright.EVERY_MS) {
+                    uprightAt = at;
+                    drawCat();
+                    detector.submitUpright(catInput, at);
                 // 運転の補助を優先し、猫は車内を大きく映すときだけ探す。前のAIの回数は減らさない。
-                if (inside && cabinMain) {
+                } else if (inside && cabinMain) {
                     drawCat();
                     detector.submitCat(catInput, at);
                 } else if (road) {
@@ -400,6 +422,16 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                     String line = signalLog.next(found, now);
                     if (line != null) Health.event("SIGNAL " + line + " ms=" + (now - at));
                 }
+                @Override public void onUpright(float margin, long at) {
+                    pace.rest(at, SystemClock.elapsedRealtime());
+                    upright.add(margin);
+                    if (!upright.done()) return;
+                    Health.event("CABIN upright sure=" + upright.sure() + " flip=" + upright.shouldFlip());
+                    if (upright.shouldFlip()) {
+                        setCabinFlip(!cabinFlip);
+                        listener.onCabinFlip(cabinFlip);
+                    }
+                }
                 @Override public void onCat(Detection cat, long at) {
                     long now = SystemClock.elapsedRealtime();
                     if (!pace.finished(at, now)) {
@@ -501,6 +533,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             frameW = shownW * scale;
             frameH = shownH * scale;
         }
+        if (target == cabin && cabinFlip) m.postRotate(180, cx, cy);
         // 上をそろえて、文字のある下の部分を枠の外に出す。
         m.postTranslate(0, (shownH * scale - vh) / 2);
         if (target == cabin) {

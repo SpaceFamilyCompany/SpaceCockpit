@@ -52,6 +52,8 @@ class DriveCamera {
     private final RecordingStore store;
     /** 車内カメラか。ファイル名に -in を付け、向きは前のカメラと同じに扱う。 */
     private final boolean cabin;
+    /** 車内のカメラを上下逆に取り付けたとき、録画を180度回して残す。次に開いたときから効く。 */
+    private volatile boolean flip;
     private File writing;
     /** 今の1本を、残す場所へ移したか。 */
     private File kept;
@@ -69,6 +71,8 @@ class DriveCamera {
     private Size size;
     /** 開き直すたびに増やし、前のカメラからの通知を無視する。 */
     private int generation;
+
+    void flip(boolean on) { flip = on; }
 
     DriveCamera(Context context, Handler handler, boolean cabin, Listener listener) {
         this.cabin = cabin;
@@ -223,7 +227,7 @@ class DriveCamera {
         final long need = segment() * 2;
         recorder = new SegmentRecorder(recordSize.getWidth(), recordSize.getHeight(),
                 quality.bitrate, FPS,
-                Math.floorMod(front ? base + screen : base - screen, 360),
+                Math.floorMod((front ? base + screen : base - screen) + (flip ? 180 : 0), 360),
                 new SegmentRecorder.Files() {
                     @Override public File next(File current) { return newFile(current, need); }
                 }, new SegmentRecorder.Listener() {

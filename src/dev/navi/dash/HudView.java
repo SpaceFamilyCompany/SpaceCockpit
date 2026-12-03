@@ -44,7 +44,6 @@ class HudView extends View {
     protected void onDraw(Canvas c) {
         long now = SystemClock.elapsedRealtime();
         float w = getWidth(), h = getHeight(), pad = 10 * d, split = w * 0.58f;
-        corners(c, pad, pad, w - pad, h - pad);
         boolean gps = data.hasGps(now);
         write(c, gps ? "● GPS" : "○ GPS 待ち", pad + 52 * d, pad + 26 * d, 14 * d,
                 gps ? skin.accent : skin.sub, bold);
@@ -118,22 +117,6 @@ class HudView extends View {
                 skin.text, bold);
         write(c, known ? "進行方向" : "方位は走ると出ます", cx, cy + r + 24 * d, 13 * d, skin.sub,
                 Typeface.DEFAULT);
-    }
-
-    private void corners(Canvas c, float l, float t, float r, float b) {
-        float n = 22 * d;
-        line.setStrokeWidth(3 * d);
-        line.setAlpha(255);
-        line.setColor(skin.accent);
-        c.drawLine(l, t, l + n, t, line);
-        c.drawLine(l, t, l, t + n, line);
-        c.drawLine(r, b, r - n, b, line);
-        c.drawLine(r, b, r, b - n, line);
-        line.setColor(0xFFFF4FA3);
-        c.drawLine(r, t, r - n, t, line);
-        c.drawLine(r, t, r, t + n, line);
-        c.drawLine(l, b, l + n, b, line);
-        c.drawLine(l, b, l, b - n, line);
     }
 
     private void item(Canvas c, float x, float y, String name, String value) {

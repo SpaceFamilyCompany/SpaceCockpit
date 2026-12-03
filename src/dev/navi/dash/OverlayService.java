@@ -56,6 +56,16 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private static final int MAP_X = 744, MAP_Y = 12, MAP_W = 1016, MAP_H = 696;
     /** 単体版のカメラの場所（x, y, 幅, 高さ）。左の画面は、その左に上から下まで出す。 */
     static final int[] SOLO_CAMERA = {752, 12, 1156, 696};
+    /** 単体版の並び。0=カメラが右・時計などが左、1=カメラが左・時計などが右。 */
+    static final String SOLO_SWAP = "soloSwap";
+
+    static boolean swapped(SharedPreferences p) { return p.getInt(SOLO_SWAP, 0) == 1; }
+
+    /** 単体版のカメラの場所。入れ替えたときは、左右を映した位置にする。 */
+    static int[] soloCamera(SharedPreferences p) {
+        int[] r = SOLO_CAMERA;
+        return swapped(p) ? new int[] {1920 - r[0] - r[2], r[1], r[2], r[3]} : r;
+    }
     private static final int SOLO_HEIGHT = 720;
     static final String SOLO = "dev.navi.dash.SOLO";
     /** 単体版の土台が見えているか。どちらも画面のスレッドだけで使う。 */
@@ -96,7 +106,11 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private android.graphics.SurfaceTexture cabinTexture;
     private int cabinRetries;
     private boolean cabinRecording;
-    private static final String CABIN_MAIN = "cabinMain", CABIN_SMALL = "cabinSmall";
+    private static final String CABIN_MAIN = "cabinMain", CABIN_SMALL = "cabinSmall",
+            CABIN_FLIP = "cabinFlip";
+    /** 設定の画面で選ぶ。メニューは 0=右・1=左、0=下・1=上。車内の向きは 0=自動・1=そのまま・2=上下逆。 */
+    static final String MENU_SIDE = "menuSide", MENU_EDGE = "menuEdge", CABIN_ORIENT = "cabinOrient",
+            MENU_HIDE = "menuHide";
     private final Runnable retryCabin = new Runnable() {
         @Override public void run() { refreshCabin(); }
     };
@@ -173,6 +187,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private void applyLayout() {
         boolean solo = state.solo();
         WindowManager.LayoutParams lp = (WindowManager.LayoutParams) root.getLayoutParams();
+        lp.x = solo && swapped(prefs) ? 1920 - WIDTH : 0;
         lp.y = solo ? 0 : TOP;
         lp.height = solo ? SOLO_HEIGHT : HEIGHT;
         // 単体版では、土台の背景をそのまま見せて、境目をなくす。
@@ -210,6 +225,22 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 camera.setExposure(p.getInt(key, Exposure.DEFAULT));
                 cabin.setExposure(p.getInt(key, Exposure.DEFAULT));
             }
+            if (MENU_SIDE.equals(key) || MENU_EDGE.equals(key) || MENU_HIDE.equals(key)) placeMenu();
+            if (SOLO_SWAP.equals(key) && state.solo()) {
+                Health.event("SOLO swap=" + swapped(p));
+                applyLayout();
+                applyVisibility();
+                placeMenu();
+                if (paneWindow != null && !full) {
+                    int[] r = soloCamera(p);
+                    WindowManager.LayoutParams lp =
+                            (WindowManager.LayoutParams) paneWindow.getLayoutParams();
+                    lp.x = r[0];
+                    lp.y = r[1];
+                    windows.updateViewLayout(paneWindow, lp);
+                }
+            }
+            if (CABIN_ORIENT.equals(key)) applyOrient();
             if (CameraHud.KEY.equals(key)) {
                 Health.event("HUD mode=" + CameraHud.mode(p));
                 if (pane != null) pane.setHud(CameraHud.mode(p));
@@ -558,6 +589,10 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             }
             @Override public void onTom(android.graphics.Bitmap still) { keepTom(still); }
             @Override public void onDoubleTap() { toggleFull(); }
+            @Override public void onCabinFlip(boolean flip) {
+                prefs.edit().putBoolean(CABIN_FLIP, flip).apply();
+                refreshCabin();
+            }
             @Override public void onView(boolean cabinMain, boolean small) {
                 prefs.edit().putBoolean(CABIN_MAIN, cabinMain)
                         .putBoolean(CABIN_SMALL, small).apply();
@@ -569,9 +604,11 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             }
         });
         pane.setState(null, "カメラを開いています…");
+        pane.setCabinFlip(prefs.getBoolean(CABIN_FLIP, false));
+        if (prefs.getInt(CABIN_ORIENT, 0) != 0) pane.stopUpright();
         paneWindow = new OwnLayout(this, touches);
         paneWindow.addView(pane, new LinearLayout.LayoutParams(FILL, FILL));
-        int[] r = state.solo() ? SOLO_CAMERA : new int[] {MAP_X, MAP_Y, MAP_W, MAP_H};
+        int[] r = state.solo() ? soloCamera(prefs) : new int[] {MAP_X, MAP_Y, MAP_W, MAP_H};
         if (state.solo()) {
             pane.setOutlineProvider(new ViewOutlineProvider() {
                 @Override public void getOutline(View v, Outline o) {
@@ -598,7 +635,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private void toggleFull() {
         if (paneWindow == null || !state.solo()) return;
         full = !full;
-        int[] r = full ? new int[] {0, 0, 1920, 720} : SOLO_CAMERA;
+        int[] r = full ? new int[] {0, 0, 1920, 720} : soloCamera(prefs);
         WindowManager.LayoutParams lp = (WindowManager.LayoutParams) paneWindow.getLayoutParams();
         WindowManager.LayoutParams to = params(r[0], r[1], r[2], r[3]);
         lp.x = to.x;
@@ -629,9 +666,31 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         refreshCabin();
     }
 
+    private void placeMenu() {
+        if (xmb == null) return;
+        // 項目と取っ手は、画面の真ん中の側に寄せる。左右を入れ替えると、一緒に反対へ移る（ハンドルの左右に合わせる）。
+        xmb.setPlace(!(state.solo() && swapped(prefs)), prefs.getInt(MENU_EDGE, 0) == 1);
+        xmb.setAutoHide(prefs.getInt(MENU_HIDE, 0) == 1);
+    }
+
+    /** 設定の「車内カメラの向き」を反映する。自動は、次にカメラを開いたときに調べる。 */
+    private void applyOrient() {
+        int mode = prefs.getInt(CABIN_ORIENT, 0);
+        Health.event("cabin orient " + mode);
+        if (mode == 0) return;
+        boolean on = mode == 2;
+        prefs.edit().putBoolean(CABIN_FLIP, on).apply();
+        if (pane != null) {
+            pane.stopUpright();
+            pane.setCabinFlip(on);
+        }
+        refreshCabin();
+    }
+
     private void refreshCabin() {
         handler.removeCallbacks(retryCabin);
         boolean solo = state.solo();
+        cabin.flip(prefs.getBoolean(CABIN_FLIP, false));
         cabin.update(1, solo && pane != null ? cabinTexture : null, solo && recordOn);
     }
 
@@ -773,7 +832,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             });
         }
         XmbBar.Category stay = new XmbBar.Category() { @Override public void onSelect() { } };
-        TextView[] cam = xmb.add("◉", "カメラ", stay, "カメラへ", "全画面にする");
+        TextView[] cam = xmb.add("◉", "カメラ", stay, "カメラへ", "全画面にする", "車内の上下を反転");
         cameraButton = cam[0];
         cameraButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleCamera(); }
@@ -781,12 +840,20 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         cam[1].setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleFull(); }
         });
+        // 手で反転したら、設定の「車内カメラの向き」も、その向きに合わせる（自動ではなくなる）。
+        cam[2].setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean on = !prefs.getBoolean(CABIN_FLIP, false);
+                prefs.edit().putInt(CABIN_ORIENT, on ? 2 : 1).apply();
+            }
+        });
         recordButton = xmb.add("●", "録画", stay, "● 録画")[0];
         recordButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { setRecord(!recordOn); }
         });
-        xmb.add("⚙", "設定", stay, "設定を開く ›")[0].setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
+        // 設定は、選んでから、もう一度押すと開く。
+        xmb.addAction("⚙", "設定", new Runnable() {
+            @Override public void run() {
                 startActivity(new Intent(OverlayService.this, SettingsActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             }
@@ -804,6 +871,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             }
         });
         body.addView(xmb, new FrameLayout.LayoutParams(FILL, FILL));
+        placeMenu();
         root.addView(body, new LinearLayout.LayoutParams(FILL, 0, 1f));
         show(CLOCK);
     }

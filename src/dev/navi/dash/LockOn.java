@@ -17,4 +17,7 @@ final class LockOn {
     static float scale(long age) { return 1 + (START - 1) * rest(age); }
 
     static boolean locked(long age) { return age >= MS; }
+
+    /** 合う前は、ひし形（45度）から回って四角に戻る。戦闘機の照準のように見せる。 */
+    static float spin(long age) { return 45 * rest(age); }
 }

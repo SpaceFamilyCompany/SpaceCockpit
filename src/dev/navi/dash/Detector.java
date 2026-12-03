@@ -32,6 +32,8 @@ class Detector {
         void onResult(List<Detection> found, long at, Region region);
         void onSignals(List<SignalDecoder.Signal> found, long at);
         void onCat(Detection cat, long at);
+        /** margin は、渡した向きの自信から、180度回した向きの自信を引いたもの。 */
+        void onUpright(float margin, long at);
         void onFailed();
     }
 
@@ -113,6 +115,42 @@ class Detector {
                 }
             }
         });
+    }
+
+    /** 車内の映像を、そのままと180度回した向きで調べ、どちらが正しい向きらしいかを返す。 */
+    void submitUpright(Bitmap image, final long at) {
+        if (!take(image, Detection.INPUT)) return;
+        worker.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    float now = confidence();
+                    // 正方形の画素を逆の順に並べると、180度回した画像になる。
+                    int n = Detection.INPUT * Detection.INPUT;
+                    for (int i = 0, j = n - 1; i < j; i++, j--) {
+                        int t = pixels[i];
+                        pixels[i] = pixels[j];
+                        pixels[j] = t;
+                    }
+                    final float margin = now - confidence();
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            if (closed) return;
+                            busy = false;
+                            listener.onUpright(margin, at);
+                        }
+                    });
+                } catch (OrtException | RuntimeException e) {
+                    Health.error("ai upright", e);
+                    failed();
+                }
+            }
+        });
+    }
+
+    private float confidence() throws OrtException {
+        try (OrtSession.Result out = runObjects()) {
+            return Upright.confidence(Detection.scores(((OnnxTensor) out.get(0)).getFloatBuffer()));
+        }
     }
 
     /** 416×416の、正しい向きの画像（余白は114の灰色）を渡す。 */
