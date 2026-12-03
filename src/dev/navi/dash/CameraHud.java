@@ -86,6 +86,41 @@ class CameraHud extends View {
     int layerAlpha = 110;
 
     /** 部品の中に描くため、左上へ動かして大きさを合わせる。戻すときは restoreToCount。 */
+    /** 自分の窓に出した部品（画面のどこへでも動かせる）。無ければ、カメラの上に描く。 */
+    final java.util.Map<WidgetPlace, WidgetFloat> floats = new java.util.HashMap<>();
+    private int shownPeople, shownBikes, shownVehicles;
+
+    /** 部品が自分の窓にあれば、出すか隠すかを決めて true。なければ false（ここで描く）。 */
+    private boolean out(WidgetPlace p, boolean visible) {
+        WidgetFloat f = floats.get(p);
+        if (f == null) return false;
+        f.show(visible);
+        return true;
+    }
+
+    private void drawRadar(Canvas c, List<Tracker.Track> tracks) {
+        if (skin == SKIN_SPACE) spaceRadar(c, tracks);
+        else if (skin == SKIN_GAME) roundRadar(c, tracks);
+        else radar(c, tracks, 0, 0, 1);
+    }
+
+    /** 部品の窓に描く。原点は部品の左上、大きさ1。 */
+    void paintWidget(Canvas c, WidgetPlace p) {
+        if (p == speed) {
+            if (Float.isNaN(kmh)) return;
+            fill.setColor(CYAN);
+            fill.setTextSize(30 * d);
+            fill.setTextAlign(Paint.Align.LEFT);
+            c.drawText(String.format(Locale.US, "%.0f km/h", kmh), 12 * d, 32 * d, fill);
+        } else if (p == radarPlace || p == roundPlace) {
+            if (aiOn) drawRadar(c, tracker.visible(SystemClock.elapsedRealtime()));
+        } else if (p == counts) {
+            watchChip(c, shownPeople, shownBikes, shownVehicles);
+        } else if (p == stats) {
+            stats(c, (stats.baseW - 4) * d, 14 * d);
+        }
+    }
+
     private int enter(Canvas c, WidgetPlace p, float w, float h, float m) {
         int save = c.save();
         c.translate(p.ox(w, m, d), p.oy(h, m, d));
@@ -139,7 +174,7 @@ class CameraHud extends View {
         line.setAlpha(255);
 
         fill.setColor(CYAN);
-        if (!Float.isNaN(kmh)) {
+        if (!out(speed, !Float.isNaN(kmh)) && !Float.isNaN(kmh)) {
             int save = enter(c, speed, w, h, m);
             fill.setTextSize(30 * d);
             fill.setTextAlign(Paint.Align.LEFT);
@@ -147,7 +182,13 @@ class CameraHud extends View {
             c.restoreToCount(save);
         }
         // 録画の赤い丸は出さない。録画中かは、メニューやCarPlayの「DASH」のボタンで分かる（所長、2026-12-03）。
-        if (mode != FULL) return;
+        if (mode != FULL) {
+            out(radarPlace, false);
+            out(roundPlace, false);
+            out(counts, false);
+            out(stats, false);
+            return;
+        }
 
         int people = 0, bikes = 0, vehicles = 0;
         if (aiOn) {
@@ -170,14 +211,21 @@ class CameraHud extends View {
                 roadLayer(c, tracks, w, h);
                 c.restoreToCount(layer);
             }
-            int save = enter(c, radarNow(), w, h, m);
-            if (skin == SKIN_SPACE) spaceRadar(c, tracks);
-            else if (skin == SKIN_GAME) roundRadar(c, tracks);
-            else radar(c, tracks, 0, 0, 1);
-            c.restoreToCount(save);
+            out(radarNow() == radarPlace ? roundPlace : radarPlace, false);
+            if (!out(radarNow(), true)) {
+                int save = enter(c, radarNow(), w, h, m);
+                drawRadar(c, tracks);
+                c.restoreToCount(save);
+            }
             // 印があるときだけ動かす。枠が縮む短い間だけ、細かく描き直す。
             if (!tracks.isEmpty()) postInvalidateDelayed(50);
+        } else {
+            out(radarPlace, false);
+            out(roundPlace, false);
         }
+        shownPeople = people;
+        shownBikes = bikes;
+        shownVehicles = vehicles;
         // 下のほうはハンドルで隠れるので、数字は上に置く。
         // 見つけた数は、1つ以上あるものだけ出す（すっきりさせるため）。
         // 知らせが出ている間は、同じ場所に知らせの帯を出すので、札は隠す。
@@ -186,12 +234,14 @@ class CameraHud extends View {
         if (tomOut != null) tomOut.setShown(skin != SKIN_STANDARD);
         if (skin != SKIN_STANDARD) {
             if (tomOut != null) tomChip(people, bikes, vehicles, anyCaution());
-        } else if (!noticeShown()) {
+        }
+        boolean chip = skin == SKIN_STANDARD && !noticeShown();
+        if (!out(counts, chip) && chip) {
             save = enter(c, counts, w, h, m);
             watchChip(c, people, bikes, vehicles);
             c.restoreToCount(save);
         }
-        if (showStats) {
+        if (!out(stats, showStats) && showStats) {
             save = enter(c, stats, w, h, m);
             stats(c, (stats.baseW - 4) * d, 14 * d);
             c.restoreToCount(save);

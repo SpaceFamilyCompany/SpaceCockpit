@@ -260,6 +260,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private boolean widgetTouch(MotionEvent e) {
         int act = e.getActionMasked();
         float w = hud.getWidth(), h = hud.getHeight(), m = hud.margin(), d = hud.density();
+        // 部品が自分の窓にあるときは、そちらで動かす。
+        if (!hud.floats.isEmpty()) return false;
         if (act == MotionEvent.ACTION_DOWN) {
             held = null;
             if (hud.mode != CameraHud.FULL) return false;
@@ -409,6 +411,50 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     void setApproachWarn(boolean on) { approachOn = on; }
     void setVoice(boolean on) { notifier().voiceOn = on; }
     void setShowStats(boolean on) { hud.showStats = on; hud.invalidate(); }
+
+    /**
+     * カメラの上の部品を、それぞれ自分の窓にして、画面のどこへでも動かせるようにする（2026-12-03）。
+     * camX, camY, camW, camH は、カメラの窓の場所と大きさ。最初は、今までカメラの中にあった場所に出す。
+     */
+    void attachFloats(android.view.WindowManager windows, int camX, int camY, int camW, int camH) {
+        final android.content.SharedPreferences p = prefs();
+        final float m = hud.margin(), d = hud.density();
+        WidgetFloat.Owner owner = new WidgetFloat.Owner() {
+            @Override public void paint(android.graphics.Canvas c, WidgetPlace w) { hud.paintWidget(c, w); }
+            @Override public void longPress(WidgetPlace w) {
+                if (w == hud.radarNow()) {
+                    hud.radarFull = !hud.radarFull;
+                    Health.event("RADAR full=" + hud.radarFull);
+                    saveWidget(w);
+                } else {
+                    w.reset();
+                    saveWidget(w);
+                    WidgetFloat f = hud.floats.get(w);
+                    if (f != null) f.reset(camX + Math.round(w.ox(camW, m, d)), camY + Math.round(w.oy(camH, m, d)));
+                }
+                hud.invalidate();
+            }
+            @Override public void doubleTap(WidgetPlace w) {
+                if (w == hud.radarNow()) listener.onSkinNext();
+            }
+            @Override public void scaled(WidgetPlace w) { saveWidget(w); }
+        };
+        for (WidgetPlace w : hud.widgets) {
+            if (hud.floats.containsKey(w)) continue;
+            WidgetFloat f = new WidgetFloat(getContext(), w, owner, windows, p,
+                    camX + Math.round(w.ox(camW, m, d)), camY + Math.round(w.oy(camH, m, d)));
+            f.attach();
+            hud.floats.put(w, f);
+        }
+        hud.invalidate();
+    }
+
+    private void detachFloats() {
+        for (WidgetFloat f : hud.floats.values()) f.detach();
+        hud.floats.clear();
+        if (hud.tomOut != null) hud.tomOut.detach();
+        hud.tomOut = null;
+    }
 
     void setTom(TomBubble tom) {
         hud.tomOut = tom;
@@ -819,6 +865,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
 
     /** AIを止めて、使っていたメモリを返す。 */
     void release() {
+        detachFloats();
         if (hud.tiles != null) hud.tiles.close();
         if (beeper != null) {
             beeper.release();

@@ -746,7 +746,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         WindowManager.LayoutParams lp = params(r[0], r[1], r[2], r[3]);
         lp.setTitle("DashboardCamera");
         windows.addView(paneWindow, lp);
-        // トムくんは自分の窓。カメラの外（左の画面の上）にも動かせる。
+        // カメラの上の部品とトムくんは、それぞれ自分の窓。カメラの外（左の画面の上）にも動かせる。
+        pane.attachFloats(windows, r[0], r[1], r[2], r[3]);
         tom = new TomBubble(this, windows, prefs);
         tom.attach();
         pane.setTom(tom);
@@ -913,7 +914,6 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (cabin != null) cabin.close();
         pane.release();
         pane = null;
-        if (tom != null) tom.detach();
         tom = null;
         windows.removeViewImmediate(paneWindow);
         paneWindow = null;
