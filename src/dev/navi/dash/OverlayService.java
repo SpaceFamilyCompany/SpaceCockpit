@@ -112,7 +112,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             CABIN_FLIP = "cabinFlip";
     /** 設定の画面で選ぶ。メニューは 0=右・1=左、0=下・1=上。車内の向きは 0=自動・1=そのまま・2=上下逆。 */
     static final String MENU_SIDE = "menuSide", MENU_EDGE = "menuEdge", CABIN_ORIENT = "cabinOrient",
-            MENU_HIDE = "menuHide", LANE_WARN = "laneWarn",
+            MENU_HIDE = "menuKeep", LANE_WARN = "laneWarn",
             BLINK_MIC = "blinkMic";
     /** ウインカーの音を聞くマイク（試し）。 */
     private final BlinkerMic blinkerMic = new BlinkerMic();
@@ -697,7 +697,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (xmb == null) return;
         // 項目と取っ手は、画面の真ん中の側に寄せる。左右を入れ替えると、一緒に反対へ移る（ハンドルの左右に合わせる）。
         xmb.setPlace(!(state.solo() && swapped(prefs)), prefs.getInt(MENU_EDGE, 0) == 1);
-        xmb.setAutoHide(prefs.getInt(MENU_HIDE, 0) == 1);
+        // ふだんは隠す（0）。所長の要望（2026-12-03）。
+        xmb.setAutoHide(prefs.getInt(MENU_HIDE, 0) == 0);
     }
 
     /** 設定の「車内カメラの向き」を反映する。自動は、次にカメラを開いたときに調べる。 */

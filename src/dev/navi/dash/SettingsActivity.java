@@ -64,8 +64,8 @@ public class SettingsActivity extends Activity {
                 new String[] {"カメラを左", "カメラを右"}, new int[] {1, 0}));
         place.addView(choice("メニューの縦の位置", OverlayService.MENU_EDGE,
                 new String[] {"上", "下"}, new int[] {1, 0}));
-        place.addView(choice("メニューを8秒でしまう", OverlayService.MENU_HIDE,
-                new String[] {"しまわない", "しまう"}, new int[] {0, 1}));
+        place.addView(choice("メニューを8秒で隠す（下のあたりをタップで出る）", OverlayService.MENU_HIDE,
+                new String[] {"隠す", "隠さない"}, new int[] {0, 1}));
         place.addView(choice("車内カメラの向き", OverlayService.CABIN_ORIENT,
                 new String[] {"自動", "そのまま", "上下逆"}, new int[] {0, 1, 2}));
         place.addView(label("「自動」は、開いてから約20秒で、AIが向きを決めます", 15, skin.sub));

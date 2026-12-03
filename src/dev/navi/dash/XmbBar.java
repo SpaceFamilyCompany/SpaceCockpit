@@ -102,22 +102,20 @@ class XmbBar extends FrameLayout {
         LayoutParams bp = new LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_H), Gravity.BOTTOM);
         bp.setMargins(dp(8), 0, dp(8), dp(6));
         addView(bar, bp);
+        // 隠れている間は、文字のない細い線だけを出す。下の90dpのあたりのどこをタップしても出る。
         peek = new TextView(context);
-        peek.setText("︿ メニュー");
-        peek.setTextSize(15);
-        peek.setTextColor(skin.text);
         GradientDrawable tab = new GradientDrawable();
-        tab.setColor((skin.top & 0x00FFFFFF) | 0xCC000000);
-        tab.setStroke(dp(1), skin.accent);
-        tab.setCornerRadius(dp(20));
+        tab.setColor(skin.accent);
+        tab.setCornerRadius(dp(3));
         peek.setBackground(tab);
+        peek.setAlpha(0.45f);
         peek.setGravity(Gravity.CENTER);
         peek.setVisibility(GONE);
         peek.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { wake(); }
         });
-        LayoutParams kp = new LayoutParams(dp(120), dp(44), Gravity.BOTTOM | Gravity.END);
-        kp.setMargins(dp(16), dp(16), dp(16), dp(16));
+        LayoutParams kp = new LayoutParams(dp(90), dp(5), Gravity.BOTTOM | Gravity.END);
+        kp.setMargins(dp(24), dp(10), dp(24), dp(10));
         addView(peek, kp);
         // 下に重ねるだけで、上のページへのタッチは邪魔しない。
         setClipChildren(false);
@@ -203,7 +201,6 @@ class XmbBar extends FrameLayout {
         LayoutParams pp = (LayoutParams) peek.getLayoutParams();
         pp.gravity = edge | side;
         peek.setLayoutParams(pp);
-        peek.setText(top ? "﹀ メニュー" : "︿ メニュー");
         if (hidden) bar.setTranslationY(hiddenY());
         bar.post(new Runnable() { @Override public void run() { place(0); paint(); } });
     }
