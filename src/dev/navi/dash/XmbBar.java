@@ -113,7 +113,8 @@ class XmbBar extends FrameLayout {
         addView(subs, sp);
         bar = new FrameLayout(context);
         GradientDrawable glass = new GradientDrawable();
-        glass.setColor((skin.top & 0x00FFFFFF) | 0xCC000000);
+        // 自分の窓になって、カメラや部品の上にも置けるので、後ろの文字が透けないように、ほぼ不透明にする。
+        glass.setColor((skin.top & 0x00FFFFFF) | 0xF2000000);
         glass.setStroke(dp(1), (skin.text & 0x00FFFFFF) | 0x40000000);
         glass.setCornerRadius(dp(26));
         bar.setBackground(glass);
