@@ -346,6 +346,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private boolean laneOn = true;
     private final int[] laneRow = new int[RAW_W];
     private final int[][] laneRows = new int[LaneWatch.ROWS.length][];
+    private final Stillness stillness = new Stillness();
 
     void setLaneWarn(boolean on) { laneOn = on; }
 
@@ -430,6 +431,12 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             laneRows[i] = out;
         }
         int level = lane.step(laneRows);
+        // 止まっているときは、車線の知らせを出さない（駐車場のフェンスを車線と見て鳴ったため、2026-12-03）。
+        // GPSの速さが分かれば、そちらを使う。
+        boolean still = stillness.step(laneRows, now);
+        if (!Float.isNaN(hud.kmh)) still = hud.kmh < 3;
+        if (still != hud.stopped) Health.event("STILL " + (still ? "stopped" : "moving"));
+        hud.stopped = still;
         // HUDに、覚えた車線と今見えている線を渡す（映像の表示の割合に直す）。
         float sx = frameW / LaneWatch.W, off = (frameW - vw) / 2;
         hud.laneRefY = LaneWatch.REF_ROW * frameH / vh;
@@ -439,10 +446,10 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         hud.seeLeft = Float.isNaN(lane.seenLeft) ? Float.NaN : (lane.seenLeft * sx - off) / vw;
         hud.seeRight = Float.isNaN(lane.seenRight) ? Float.NaN : (lane.seenRight * sx - off) / vw;
         hud.laneOffset = lane.offset();
-        boolean quiet = blinker != null && blinker.active(now);
+        boolean quiet = still || (blinker != null && blinker.active(now));
         int shown = quiet ? 0 : level;
         if (shown != hud.laneLevel) {
-            if (shown > 0 || hud.laneLevel > 0) Health.event("LANE level=" + level + (quiet ? " quiet (blinker)" : "")
+            if (shown > 0 || hud.laneLevel > 0) Health.event("LANE level=" + level + (still ? " quiet (stopped)" : quiet ? " quiet (blinker)" : "")
                     + (hud.radarFull ? "" : " (radar small)"));
             if (trace != null && shown > 0) trace.lane(System.currentTimeMillis(), shown);
         }

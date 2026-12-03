@@ -85,6 +85,8 @@ class CameraHud extends View {
     float laneRefY = Float.NaN, laneSlope, memLeft = Float.NaN, memRight = Float.NaN,
             seeLeft = Float.NaN, seeRight = Float.NaN, laneOffset = Float.NaN;
     int laneLevel;
+    /** 車が止まっているか（映像の変わり方か、GPSの速さで見る）。止まっている間は、札に「停車中」と添える。 */
+    boolean stopped;
     long laneAt = -1;
     /** 知らせの係が出した、短い文字。 */
     String notice;
@@ -448,6 +450,7 @@ class CameraHud extends View {
             if (bikes > 0) sb.append(sb.length() > 0 ? "・" : "").append("バイク ").append(bikes);
             if (vehicles > 0) sb.append(sb.length() > 0 ? "・" : "").append(people + bikes > 0 ? "車 " + vehicles : "前に車 " + vehicles + "台");
         }
+        if (stopped) sb.insert(0, sb.length() > 0 ? "停車中・" : "停車中");
         String sub = sb.toString();
         label.setTextAlign(Paint.Align.LEFT);
         label.setTextSize(15 * d);
