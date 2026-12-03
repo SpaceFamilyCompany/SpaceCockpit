@@ -695,6 +695,11 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             @Override public void onTom(android.graphics.Bitmap still) { keepTom(still); }
             @Override public void onGuard(android.graphics.Bitmap still) { keepGuard(still); }
             @Override public void onDoubleTap() { toggleFull(); }
+            @Override public void onSkinNext() {
+                int next = (prefs.getInt(HUD_SKIN, 0) + 1) % CameraHud.SKINS;
+                prefs.edit().putInt(HUD_SKIN, next).apply();
+                Health.event("SKIN " + next);
+            }
             @Override public void onCabinFlip(boolean flip) {
                 prefs.edit().putBoolean(CABIN_FLIP, flip).apply();
                 refreshCabin();

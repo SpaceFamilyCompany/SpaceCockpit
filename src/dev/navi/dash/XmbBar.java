@@ -243,7 +243,8 @@ class XmbBar extends FrameLayout {
             TextView t = list.get(k);
             boolean on = k == sub;
             GradientDrawable edge = new GradientDrawable();
-            edge.setColor(on ? (skin.top & 0x00FFFFFF) | 0xB3000000 : 0x66000000);
+            // 後ろの文字が透けて読みにくかったので、ほぼ不透明にする（2026-12-03）。
+            edge.setColor(on ? (skin.top & 0x00FFFFFF) | 0xF5000000 : (skin.top & 0x00FFFFFF) | 0xE6000000);
             edge.setStroke(dp(on ? 2 : 1), on ? skin.accent : skin.sub);
             edge.setCornerRadius(dp(10));
             t.setBackground(edge);

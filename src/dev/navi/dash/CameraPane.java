@@ -33,6 +33,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         void onTom(Bitmap still);
         /** ダブルタップで、全画面と元の大きさを切り替える。 */
         void onDoubleTap();
+        /** レーダーをダブルタップした。次のスキンにする。 */
+        void onSkinNext();
         /** 車内のカメラが上下逆に付いていると分かった。向きを覚えて、録画も直す。 */
         void onCabinFlip(boolean flip);
         /** 止まっているときに、車の近くに人が来た。still は、そのときの映像全体。 */
@@ -265,8 +267,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                 if (p == hud.stats && !hud.showStats) continue;
                 // 今の見た目で使っていないレーダーには触れない。
                 if ((p == hud.radarPlace || p == hud.roundPlace) && p != hud.radarNow()) continue;
-                if (p == hud.counts && hud.skin == CameraHud.SKIN_GAME) continue;
-                if (p == hud.tomPlace && hud.skin != CameraHud.SKIN_GAME) continue;
+                if (p == hud.counts && hud.skin != CameraHud.SKIN_STANDARD) continue;
+                if (p == hud.tomPlace && hud.skin == CameraHud.SKIN_STANDARD) continue;
                 if (p.hit(e.getX(), e.getY(), w, h, m, d)) { held = p; break; }
             }
             if (held == null) return false;
@@ -325,6 +327,17 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                 hud.invalidate();
             }
         } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            // レーダーをダブルタップすると、見た目（スキン）を順に切り替える（所長の希望、2026-12-03）。
+            if (!heldMoved && act == MotionEvent.ACTION_UP && held == hud.radarNow()
+                    && SystemClock.uptimeMillis() - heldDownAt < 300) {
+                long now = SystemClock.uptimeMillis();
+                if (now - radarTapAt < 350) {
+                    radarTapAt = 0;
+                    listener.onSkinNext();
+                } else {
+                    radarTapAt = now;
+                }
+            }
             if (!heldMoved && act == MotionEvent.ACTION_UP && SystemClock.uptimeMillis() - heldDownAt > 600) {
                 if (held == hud.radarNow()) {
                     hud.radarFull = !hud.radarFull;
@@ -400,7 +413,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
 
     void setHudSkin(int skin) {
         hud.skin = skin;
-        if (skin == CameraHud.SKIN_GAME && hud.tiles == null) {
+        if (skin != CameraHud.SKIN_STANDARD && hud.tiles == null) {
             hud.tiles = new MapTiles(getContext(), new MapTiles.Listener() {
                 @Override public void onTile() { hud.invalidate(); }
             });
@@ -621,6 +634,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private boolean rightNext;
     /** 画面の中での、映像全体の大きさ。上はそろい、左右と下は枠からはみ出すことがある。 */
     private float frameW, frameH;
+    private long radarTapAt;
     /** 画面の上端より上に隠れている映像の高さ（映像の画素）。 */
     private float frameTop;
     private final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG);

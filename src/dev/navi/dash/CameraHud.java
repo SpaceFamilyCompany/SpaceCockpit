@@ -64,7 +64,7 @@ class CameraHud extends View {
     /** 押したときに先に調べる順（小さいものを先に）。 */
     final WidgetPlace[] widgets = {speed, tomPlace, counts, stats, radarPlace, roundPlace};
     /** 見た目（スキン）。0：標準（四角いレーダー）、1：ゲーム風（丸いレーダー）。所長の希望（2026-12-03）。 */
-    static final int SKIN_STANDARD = 0, SKIN_GAME = 1;
+    static final int SKIN_STANDARD = 0, SKIN_GAME = 1, SKIN_SPACE = 2, SKINS = 3;
     int skin = SKIN_STANDARD;
 
     /** ゲーム風のミニマップの地図。GPSの位置があるときだけ敷く。 */
@@ -75,10 +75,10 @@ class CameraHud extends View {
     /** 地図を敷いたときの、扇の先までの距離（m）。地図とそろえるため、距離はまっすぐ（平方根にしない）。 */
     static final float MAP_REACH_M = 120;
 
-    boolean mapReady() { return skin == SKIN_GAME && tiles != null && !Double.isNaN(lat); }
+    boolean mapReady() { return skin != SKIN_STANDARD && tiles != null && !Double.isNaN(lat); }
 
     /** 今の見た目で使うレーダーの場所。 */
-    WidgetPlace radarNow() { return skin == SKIN_GAME ? roundPlace : radarPlace; }
+    WidgetPlace radarNow() { return skin == SKIN_STANDARD ? radarPlace : roundPlace; }
     /** レーダーを長押しすると、道の上にも範囲を重ねる。 */
     boolean radarFull;
     /** 本体の様子（FPS・CPU・温度・空きメモリ）。ふだんは出さない（設定で出せる）。 */
@@ -172,7 +172,8 @@ class CameraHud extends View {
                 c.restoreToCount(layer);
             }
             int save = enter(c, radarNow(), w, h, m);
-            if (skin == SKIN_GAME) roundRadar(c, tracks);
+            if (skin == SKIN_SPACE) spaceRadar(c, tracks);
+            else if (skin == SKIN_GAME) roundRadar(c, tracks);
             else radar(c, tracks, 0, 0, 1);
             c.restoreToCount(save);
             // 印があるときだけ動かす。枠が縮む短い間だけ、細かく描き直す。
@@ -182,7 +183,7 @@ class CameraHud extends View {
         // 見つけた数は、1つ以上あるものだけ出す（すっきりさせるため）。
         // 知らせが出ている間は、同じ場所に知らせの帯を出すので、札は隠す。
         int save;
-        if (skin == SKIN_GAME) {
+        if (skin != SKIN_STANDARD) {
             // トムくんは、知らせの帯が出ている間も残す（場所を自由に動かせるので、帯と重ならない）。
             save = enter(c, tomPlace, w, h, m);
             tomChip(c, people, bikes, vehicles, anyCaution(), w, m);
@@ -320,7 +321,7 @@ class CameraHud extends View {
         path.addCircle(cx, cy, r - 4 * d, Path.Direction.CW);
         c.clipPath(path);
         boolean map = mapReady();
-        if (map) drawMap(c, ox, oy, reach);
+        if (map) drawMap(c, ox, oy, reach, tiles.paint);
         // カメラが見ている範囲（前の扇形）。
         path.reset();
         path.moveTo(ox, oy);
@@ -396,8 +397,181 @@ class CameraHud extends View {
         }
     }
 
+    // ---- 宇宙のスキン ----
+
+    /** 星の場所（決まった並び）。x, y は -1〜1、3つ目は大きさ。 */
+    private static final float[] STARS = stars(46);
+    private static final int VIOLET = 0xFF9B8CFF, NEBULA = 0xFF3B2A7A, SPACE_BG = 0xE6070616;
+
+    private static float[] stars(int n) {
+        float[] s = new float[n * 3];
+        long seed = 20261203L;
+        for (int i = 0; i < n; i++) {
+            seed = seed * 6364136223846793005L + 1442695040888963407L;
+            float a = ((seed >>> 33) & 0xFFFF) / 65535f;
+            seed = seed * 6364136223846793005L + 1442695040888963407L;
+            float b = ((seed >>> 33) & 0xFFFF) / 65535f;
+            seed = seed * 6364136223846793005L + 1442695040888963407L;
+            float c = ((seed >>> 33) & 0xFFFF) / 65535f;
+            s[i * 3] = a * 2 - 1;
+            s[i * 3 + 1] = b * 2 - 1;
+            s[i * 3 + 2] = c;
+        }
+        return s;
+    }
+
+    /**
+     * 宇宙のスキンの丸いレーダー。背景は星空、距離の輪は軌道、車は輪のある惑星、人やバイクは光る星、
+     * 自分は小さな宇宙船。走っている間は、星が速さに合わせてゆっくり後ろへ流れる。
+     */
+    private void spaceRadar(Canvas c, List<Tracker.Track> tracks) {
+        float size = roundPlace.baseW * d, r = size / 2, cx = r, cy = r;
+        float ox = cx, oy = cy + r * 0.38f, reach = r * 1.3f;
+        boolean caution = false, danger = false;
+        for (Tracker.Track t : tracks) {
+            int z = Radar.zone(t);
+            caution |= z == Radar.CAUTION;
+            danger |= z == Radar.DANGER;
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        // 外側のぼんやりした光。
+        cell.setColor(VIOLET);
+        cell.setAlpha(34);
+        c.drawCircle(cx, cy, r, cell);
+        cell.setColor(SPACE_BG);
+        c.drawCircle(cx, cy, r - 3 * d, cell);
+        int save = c.save();
+        path.reset();
+        path.addCircle(cx, cy, r - 4 * d, Path.Direction.CW);
+        c.clipPath(path);
+        // 星雲（2つの、うすい丸）。
+        cell.setColor(NEBULA);
+        cell.setAlpha(45);
+        c.drawCircle(cx - r * 0.45f, cy - r * 0.35f, r * 0.55f, cell);
+        cell.setColor(0xFF15365A);
+        cell.setAlpha(40);
+        c.drawCircle(cx + r * 0.5f, cy + r * 0.2f, r * 0.45f, cell);
+        boolean map = mapReady();
+        if (map) drawMap(c, ox, oy, reach, tiles.spacePaint);
+        // 星。走っている間は、下へ流れる（速さに合わせて、最大でも1秒に半径の15%）。
+        float drift = Float.isNaN(kmh) || kmh < 3 ? 0 : Math.min(kmh, 100) / 100f * 0.15f;
+        float shift = drift == 0 ? 0 : (now % 100000) / 1000f * drift;
+        for (int i = 0; i < STARS.length; i += 3) {
+            float sy = STARS[i + 1] + shift * (0.5f + STARS[i + 2]);
+            sy = ((sy + 1) % 2 + 2) % 2 - 1;
+            float x = cx + STARS[i] * r, y = cy + sy * r, s = (0.6f + STARS[i + 2] * 1.2f) * d;
+            cell.setColor(INK);
+            cell.setAlpha(70 + Math.round(STARS[i + 2] * 150));
+            c.drawCircle(x, y, s, cell);
+        }
+        // 見ている範囲（紫の光の帯）。
+        path.reset();
+        path.moveTo(ox, oy);
+        oval.set(ox - reach, oy - reach, ox + reach, oy + reach);
+        path.arcTo(oval, -90 - 24, 48);
+        path.close();
+        cell.setColor(VIOLET);
+        cell.setAlpha(52);
+        c.drawPath(path, cell);
+        // 軌道（距離の輪）。
+        line.setColor(VIOLET);
+        line.setAlpha(110);
+        line.setStrokeWidth(1.2f * d);
+        line.setPathEffect(new android.graphics.DashPathEffect(new float[] {3 * d, 4 * d}, 0));
+        for (int m : map ? new int[] {25, 50} : new int[] {10, 25}) {
+            float rr = map ? reach * m / MAP_REACH_M : reach * (float) Math.sqrt(m / Radar.MAX_M);
+            c.drawCircle(ox, oy, rr, line);
+            label.setTextSize(9 * d);
+            label.setTextAlign(Paint.Align.LEFT);
+            label.setColor(VIOLET);
+            c.drawText(m + "m", ox + 3 * d, oy - rr - 2 * d, label);
+        }
+        line.setPathEffect(null);
+        // 見つけたもの。車は輪のある惑星、人とバイクは光る星。
+        for (Tracker.Track t : tracks) {
+            float m = Radar.meters(t.bottom), lane = Radar.lane((t.left + t.right) / 2, t.bottom);
+            if (m > Radar.MAX_M || Math.abs(lane) > 1.7f) continue;
+            int zone = Radar.zone(lane, m);
+            float sx = lane * 3.5f, dist = (float) Math.hypot(sx, m);
+            float rr = map ? reach * dist / MAP_REACH_M
+                    : reach * (float) Math.sqrt(Math.min(dist, Radar.MAX_M) / Radar.MAX_M);
+            float ang = (float) Math.atan2(sx, m);
+            float x = ox + rr * (float) Math.sin(ang), y = oy - rr * (float) Math.cos(ang), s = 5 * d;
+            int color = zone == Radar.DANGER ? RED : zone == Radar.CAUTION ? YELLOW : 0xFFC9C1FF;
+            if (t.kind == Detection.VEHICLE) {
+                cell.setColor(color);
+                cell.setAlpha(255);
+                c.drawCircle(x, y, s, cell);
+                line.setColor(color);
+                line.setAlpha(200);
+                line.setStrokeWidth(1.4f * d);
+                oval.set(x - s * 1.9f, y - s * 0.55f, x + s * 1.9f, y + s * 0.55f);
+                c.drawOval(oval, line);
+            } else {
+                spark(c, x, y, s * 1.5f, color);
+            }
+            if (zone == Radar.DANGER) {
+                line.setColor(RED);
+                line.setAlpha(255);
+                line.setStrokeWidth(2 * d);
+                c.drawCircle(x, y, s * 2.4f, line);
+            }
+        }
+        c.restoreToCount(save);
+        // 自分：小さな宇宙船と、エンジンの光。
+        cell.setColor(CYAN);
+        cell.setAlpha(50);
+        c.drawCircle(ox, oy + 9 * d, 5 * d, cell);
+        path.reset();
+        path.moveTo(ox, oy - 11 * d);
+        path.cubicTo(ox + 5 * d, oy - 6 * d, ox + 5 * d, oy + 2 * d, ox + 4 * d, oy + 5 * d);
+        path.lineTo(ox + 8 * d, oy + 9 * d);
+        path.lineTo(ox, oy + 6 * d);
+        path.lineTo(ox - 8 * d, oy + 9 * d);
+        path.lineTo(ox - 4 * d, oy + 5 * d);
+        path.cubicTo(ox - 5 * d, oy + 2 * d, ox - 5 * d, oy - 6 * d, ox, oy - 11 * d);
+        path.close();
+        cell.setColor(0xFFE6FAFF);
+        cell.setAlpha(255);
+        c.drawPath(path, cell);
+        cell.setColor(CYAN);
+        c.drawCircle(ox, oy - 3 * d, 2 * d, cell);
+        // わく：紫の光と、細い水色の線。気をつけるときは黄・赤。
+        int ring = danger ? RED : caution ? YELLOW : VIOLET;
+        line.setColor(ring);
+        line.setAlpha(danger || caution ? 255 : 200);
+        line.setStrokeWidth((danger || caution ? 4 : 3) * d);
+        c.drawCircle(cx, cy, r - 3 * d, line);
+        line.setColor(CYAN);
+        line.setAlpha(120);
+        line.setStrokeWidth(1 * d);
+        c.drawCircle(cx, cy, r - 6 * d, line);
+        line.setAlpha(255);
+        if (map) {
+            label.setTextSize(8 * d);
+            label.setTextAlign(Paint.Align.CENTER);
+            label.setColor(SUB);
+            c.drawText("© OpenStreetMap", cx, cy + r - 10 * d, label);
+        }
+        if (drift > 0) postInvalidateDelayed(100);
+    }
+
+    /** 4つの角の光る星。 */
+    private void spark(Canvas c, float x, float y, float s, int color) {
+        path.reset();
+        path.moveTo(x, y - s);
+        path.quadTo(x, y, x + s, y);
+        path.quadTo(x, y, x, y + s);
+        path.quadTo(x, y, x - s, y);
+        path.quadTo(x, y, x, y - s);
+        path.close();
+        cell.setColor(color);
+        cell.setAlpha(255);
+        c.drawPath(path, cell);
+    }
+
     /** 自分の位置 (ox, oy) を中心に、進む向きが上になるように地図を敷く。 */
-    private void drawMap(Canvas c, float ox, float oy, float reach) {
+    private void drawMap(Canvas c, float ox, float oy, float reach, Paint tilePaint) {
         int z = MapTiles.ZOOM;
         double k = reach / MAP_REACH_M * TileMath.metersPerPx(lat, z);
         double px = TileMath.px(lon, z), py = TileMath.py(lat, z);
@@ -412,7 +586,7 @@ class CameraHud extends View {
                 float l = (float) ((tx * TileMath.SIZE - px) * k), t = (float) ((ty * TileMath.SIZE - py) * k);
                 float s = (float) (TileMath.SIZE * k);
                 oval.set(l, t, l + s, t + s);
-                c.drawBitmap(b, null, oval, tiles.paint);
+                c.drawBitmap(b, null, oval, tilePaint);
             }
         }
         c.restoreToCount(save);

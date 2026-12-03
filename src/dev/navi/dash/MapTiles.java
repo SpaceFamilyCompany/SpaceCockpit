@@ -63,7 +63,19 @@ final class MapTiles {
         invert.postConcat(gray);
         invert.postConcat(tint);
         paint.setColorFilter(new ColorMatrixColorFilter(invert));
+        // 宇宙のスキン：明るさを反転して紫に寄せ、道が星雲の筋のように光る。
+        ColorMatrix space = new ColorMatrix(new float[] {
+            -1, 0, 0, 0, 255,  0, -1, 0, 0, 255,  0, 0, -1, 0, 255,  0, 0, 0, 1, 0});
+        ColorMatrix gray2 = new ColorMatrix();
+        gray2.setSaturation(0);
+        ColorMatrix violet = new ColorMatrix(new float[] {
+            0.62f, 0, 0, 0, 6,  0, 0.48f, 0, 0, 0,  0, 0, 0.95f, 0, 18,  0, 0, 0, 0.85f, 0});
+        space.postConcat(gray2);
+        space.postConcat(violet);
+        spacePaint.setColorFilter(new ColorMatrixColorFilter(space));
     }
+
+    final Paint spacePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
 
     /** 画面のスレッドで呼ぶ。あればすぐ返し、なければ取りに行く（null を返す）。 */
     Bitmap get(int x, int y) {
