@@ -44,6 +44,13 @@ class XmbBar extends FrameLayout {
     private int at, sub;
     /** 列を置く場所。右寄せか左寄せか、下か上か。設定で選ぶ。 */
     private boolean right = true, top;
+    /** 8秒でしまうか。ハンドルで取っ手が隠れて戻せなくなったので、最初はしまわない。 */
+    private boolean autoHide;
+
+    void setAutoHide(boolean on) {
+        autoHide = on;
+        if (!on) wake();
+    }
     private float startX, startY, offset;
     private boolean dragging, hidden;
     private long lastTouch = SystemClock.uptimeMillis();
@@ -54,7 +61,7 @@ class XmbBar extends FrameLayout {
 
     private final Runnable idle = new Runnable() {
         @Override public void run() {
-            if (!hidden && !dragging && SystemClock.uptimeMillis() - lastTouch >= IDLE_MS) sleep();
+            if (autoHide && !hidden && !dragging && SystemClock.uptimeMillis() - lastTouch >= IDLE_MS) sleep();
             handler.postDelayed(this, 1000);
         }
     };
@@ -84,15 +91,22 @@ class XmbBar extends FrameLayout {
         bp.setMargins(dp(8), 0, dp(8), dp(6));
         addView(bar, bp);
         peek = new TextView(context);
-        peek.setText("︿");
-        peek.setTextSize(20);
-        peek.setTextColor(skin.sub);
+        peek.setText("︿ メニュー");
+        peek.setTextSize(15);
+        peek.setTextColor(skin.text);
+        GradientDrawable tab = new GradientDrawable();
+        tab.setColor((skin.top & 0x00FFFFFF) | 0xCC000000);
+        tab.setStroke(dp(1), skin.accent);
+        tab.setCornerRadius(dp(20));
+        peek.setBackground(tab);
         peek.setGravity(Gravity.CENTER);
         peek.setVisibility(GONE);
         peek.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { wake(); }
         });
-        addView(peek, new LayoutParams(dp(64), dp(36), Gravity.BOTTOM | Gravity.END));
+        LayoutParams kp = new LayoutParams(dp(120), dp(44), Gravity.BOTTOM | Gravity.END);
+        kp.setMargins(dp(16), dp(16), dp(16), dp(16));
+        addView(peek, kp);
         // 下に重ねるだけで、上のページへのタッチは邪魔しない。
         setClipChildren(false);
     }
@@ -164,7 +178,7 @@ class XmbBar extends FrameLayout {
         LayoutParams pp = (LayoutParams) peek.getLayoutParams();
         pp.gravity = edge | side;
         peek.setLayoutParams(pp);
-        peek.setText(top ? "﹀" : "︿");
+        peek.setText(top ? "﹀ メニュー" : "︿ メニュー");
         if (hidden) bar.setTranslationY(hiddenY());
         bar.post(new Runnable() { @Override public void run() { place(0); paint(); } });
     }
@@ -290,7 +304,7 @@ class XmbBar extends FrameLayout {
     /** バーと項目の上だけで受ける。上のページへのタッチは、そのまま下へ通す。 */
     private boolean mine(MotionEvent e) {
         float y = e.getY();
-        if (hidden) return top ? y < dp(50) : y > getHeight() - dp(50);
+        if (hidden) return top ? y < dp(90) : y > getHeight() - dp(90);
         if (onBar(y)) return true;
         return subs.getVisibility() == VISIBLE && y > subs.getTop() && y < subs.getBottom()
                 && e.getX() > subs.getLeft() && e.getX() < subs.getRight();

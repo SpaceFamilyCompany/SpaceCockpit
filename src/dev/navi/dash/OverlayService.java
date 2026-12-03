@@ -99,7 +99,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private static final String CABIN_MAIN = "cabinMain", CABIN_SMALL = "cabinSmall",
             CABIN_FLIP = "cabinFlip";
     /** 設定の画面で選ぶ。メニューは 0=右・1=左、0=下・1=上。車内の向きは 0=自動・1=そのまま・2=上下逆。 */
-    static final String MENU_SIDE = "menuSide", MENU_EDGE = "menuEdge", CABIN_ORIENT = "cabinOrient";
+    static final String MENU_SIDE = "menuSide", MENU_EDGE = "menuEdge", CABIN_ORIENT = "cabinOrient",
+            MENU_HIDE = "menuHide";
     private final Runnable retryCabin = new Runnable() {
         @Override public void run() { refreshCabin(); }
     };
@@ -213,7 +214,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 camera.setExposure(p.getInt(key, Exposure.DEFAULT));
                 cabin.setExposure(p.getInt(key, Exposure.DEFAULT));
             }
-            if (MENU_SIDE.equals(key) || MENU_EDGE.equals(key)) placeMenu();
+            if (MENU_SIDE.equals(key) || MENU_EDGE.equals(key) || MENU_HIDE.equals(key)) placeMenu();
             if (CABIN_ORIENT.equals(key)) applyOrient();
             if (CameraHud.KEY.equals(key)) {
                 Health.event("HUD mode=" + CameraHud.mode(p));
@@ -641,7 +642,9 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     }
 
     private void placeMenu() {
-        if (xmb != null) xmb.setPlace(prefs.getInt(MENU_SIDE, 0) == 0, prefs.getInt(MENU_EDGE, 0) == 1);
+        if (xmb == null) return;
+        xmb.setPlace(prefs.getInt(MENU_SIDE, 0) == 0, prefs.getInt(MENU_EDGE, 0) == 1);
+        xmb.setAutoHide(prefs.getInt(MENU_HIDE, 0) == 1);
     }
 
     /** 設定の「車内カメラの向き」を反映する。自動は、次にカメラを開いたときに調べる。 */

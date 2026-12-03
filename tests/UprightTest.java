@@ -9,8 +9,9 @@ public class UprightTest {
     }
     static Upright run(float... m) { Upright u = new Upright(); for (float x : m) u.add(x); return u; }
     public static void main(String[] a) {
-        check("逆さがはっきりなら回す", run(-.3f, -.2f, -.4f, -.1f, -.3f, .05f).shouldFlip());
-        check("正しい向きなら回さない", !run(.3f, .2f, .4f, .1f, .3f, -.05f).shouldFlip() && run(.3f, .2f, .4f, .1f, .3f, -.05f).sure());
+        check("逆さがはっきりなら回す", run(-.3f, -.2f, -.4f, -.1f, -.3f, -.05f).shouldFlip());
+        check("正しい向きなら回さない", !run(.3f, .2f, .4f, .1f, .3f, .05f).shouldFlip() && run(.3f, .2f, .4f, .1f, .3f, .05f).sure());
+        check("1回でも逆なら決めない", !run(-.3f, -.2f, -.4f, -.1f, -.3f, .05f).sure());
         check("割れたら決めない", !run(-.3f, .3f, -.3f, .3f, -.3f, .3f).sure());
         check("差が小さいと決めない（暗いとき）", !run(-.05f, -.05f, -.05f, -.05f, -.05f, -.05f).sure());
         check("コマが足りないうちは決めない", !run(-.5f, -.5f, -.5f).done() && !run(-.5f, -.5f, -.5f).shouldFlip());

@@ -61,6 +61,7 @@ public class SettingsActivity extends Activity {
         LinearLayout place = box("メニューと車内カメラ");
         place.addView(choice("メニューの横の位置", OverlayService.MENU_SIDE, new String[] {"右", "左"}));
         place.addView(choice("メニューの縦の位置", OverlayService.MENU_EDGE, new String[] {"下", "上"}));
+        place.addView(choice("メニューを8秒でしまう", OverlayService.MENU_HIDE, new String[] {"しまわない", "しまう"}));
         place.addView(choice("車内カメラの向き", OverlayService.CABIN_ORIENT,
                 new String[] {"自動", "そのまま", "上下逆"}));
         place.addView(label("「自動」は、開いてから約20秒で、AIが向きを決めます", 15, skin.sub));

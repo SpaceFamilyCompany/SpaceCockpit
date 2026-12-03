@@ -9,9 +9,9 @@ final class Upright {
     /** 調べるコマの数と、その間隔。 */
     static final int FRAMES = 6;
     static final long EVERY_MS = 3000;
-    /** 決めるのに要る、合計の差と、そろった数。 */
-    static final float MIN_SUM = 0.5f;
-    static final int MIN_AGREE = 5;
+    /** 決めるのに要る、合計の差と、そろった数。物の少ない場面で、正しい向きを回したことがあり（13:15）、厳しくした。 */
+    static final float MIN_SUM = 1.0f;
+    static final int MIN_AGREE = 6;
 
     private int frames, ahead;
     private float sum;
