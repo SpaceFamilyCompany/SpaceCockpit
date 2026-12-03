@@ -59,9 +59,13 @@ class CameraHud extends View {
             counts = new WidgetPlace("counts", 260, 44, WidgetPlace.CENTER, 0, 6),
             stats = new WidgetPlace("stats", 190, 56, WidgetPlace.RIGHT, 0, 0),
             radarPlace = new WidgetPlace("radar", 118, 170, WidgetPlace.LEFT, 0, 48),
-            roundPlace = new WidgetPlace("radarRound", 150, 150, WidgetPlace.RIGHT, 0, 10);
+            roundPlace = new WidgetPlace("radarRound", 150, 150, WidgetPlace.RIGHT, 0, 10),
+            limitPlace = new WidgetPlace("limit", 64, 64, WidgetPlace.LEFT, 190, 0);
+    /** 高速道路の最高速度（km/h）。0 なら出さない。assumed は、OSMに書いてなく日本の既定を使ったとき。 */
+    int limitKmh;
+    boolean limitAssumed;
     /** 押したときに先に調べる順（小さいものを先に）。 */
-    final WidgetPlace[] widgets = {speed, counts, stats, radarPlace, roundPlace};
+    final WidgetPlace[] widgets = {limitPlace, speed, counts, stats, radarPlace, roundPlace};
     /** 見た目（スキン）。0：標準（四角いレーダー）、1：ゲーム風（丸いレーダー）。所長の希望（2026-12-03）。 */
     static final int SKIN_STANDARD = 0, SKIN_GAME = 1, SKIN_SPACE = 2, SKINS = 3;
     int skin = SKIN_STANDARD;
@@ -118,7 +122,32 @@ class CameraHud extends View {
             watchChip(c, shownPeople, shownBikes, shownVehicles);
         } else if (p == stats) {
             stats(c, (stats.baseW - 4) * d, 14 * d);
+        } else if (p == limitPlace) {
+            if (limitKmh > 0) limitSign(c);
         }
+    }
+
+    /**
+     * 最高速度の標識（日本の形：白い丸、赤い輪、青い数字）。OSMに書いてなく既定の100を使ったときは、
+     * 輪を点線にして、数字を薄くする（確かな値ではないと分かるように）。
+     */
+    private void limitSign(Canvas c) {
+        float s = limitPlace.baseW * d, r = s / 2, cx = r, cy = r;
+        cell.setColor(0xFFFFFFFF);
+        cell.setAlpha(235);
+        c.drawCircle(cx, cy, r - 1 * d, cell);
+        line.setColor(0xFFE0262B);
+        line.setAlpha(255);
+        line.setStrokeWidth(6 * d);
+        if (limitAssumed) line.setPathEffect(new android.graphics.DashPathEffect(new float[] {5 * d, 4 * d}, 0));
+        c.drawCircle(cx, cy, r - 4 * d, line);
+        line.setPathEffect(null);
+        label.setTextAlign(Paint.Align.CENTER);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setTextSize((limitKmh >= 100 ? 22 : 26) * d);
+        label.setColor(limitAssumed ? 0xFF6F86B8 : 0xFF1446A0);
+        c.drawText(String.valueOf(limitKmh), cx, cy + 8.5f * d, label);
+        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
     }
 
     private int enter(Canvas c, WidgetPlace p, float w, float h, float m) {
@@ -179,6 +208,11 @@ class CameraHud extends View {
             fill.setTextSize(30 * d);
             fill.setTextAlign(Paint.Align.LEFT);
             c.drawText(String.format(Locale.US, "%.0f km/h", kmh), 12 * d, 32 * d, fill);
+            c.restoreToCount(save);
+        }
+        if (!out(limitPlace, limitKmh > 0) && limitKmh > 0) {
+            int save = enter(c, limitPlace, w, h, m);
+            limitSign(c);
             c.restoreToCount(save);
         }
         // 録画の赤い丸は出さない。録画中かは、メニューやCarPlayの「DASH」のボタンで分かる（所長、2026-12-03）。

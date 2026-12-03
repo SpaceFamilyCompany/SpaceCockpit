@@ -789,6 +789,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         pane.setLayerAlpha(layerAlpha(prefs.getInt(LAYER, 0)));
         pane.setHudSkin(prefs.getInt(HUD_SKIN, 0));
         if (last != null) pane.setPosition(last.getLatitude(), last.getLongitude(), last.getBearing(), last.hasBearing());
+        pane.setLimit(limitNow.kmh, limitNow.assumed);
         pane.setApproachWarn(prefs.getInt(APPROACH, 0) == 0);
         if (trace == null) {
             java.io.File ext = getExternalFilesDir("trace");
@@ -1211,6 +1212,79 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (pane != null) {
             boolean moving = location.hasBearing() && location.hasSpeed() && location.getSpeed() > 1.5f;
             pane.setPosition(location.getLatitude(), location.getLongitude(), location.getBearing(), moving);
+        }
+        checkLimit(location);
+    }
+
+    // ---- 高速道路の最高速度（3.0） ----
+
+    private double limitLat = Double.NaN, limitLon;
+    private long limitAt;
+    private volatile boolean limitBusy;
+    private SpeedLimit.Result limitNow = SpeedLimit.NONE;
+    private static final String OVERPASS = "https://overpass-api.de/api/interpreter?data=";
+    private static final String AGENT = "SpaceCockpit-navi/3 (personal in-car display; dev.navi.dash)";
+
+    /** 速く走っているときだけ、400m か 90秒ごとに、近くの道を OpenStreetMap で調べる。 */
+    private void checkLimit(Location l) {
+        if (limitBusy || !l.hasSpeed()) return;
+        long now = SystemClock.elapsedRealtime();
+        boolean never = Double.isNaN(limitLat);
+        double moved = never ? 0 : SpeedLimit.meters(limitLat, limitLon, l.getLatitude(), l.getLongitude());
+        if (!SpeedLimit.due(l.getSpeed() * 3.6, moved, now - limitAt, never)) return;
+        limitBusy = true;
+        limitLat = l.getLatitude();
+        limitLon = l.getLongitude();
+        limitAt = now;
+        final String url = OVERPASS + android.net.Uri.encode(SpeedLimit.query(limitLat, limitLon));
+        new Thread(new Runnable() {
+            @Override public void run() {
+                SpeedLimit.Result r = null;
+                try {
+                    r = SpeedLimit.pick(fetchWays(url));
+                } catch (Exception e) {
+                    Health.event("LIMIT failed " + e.getClass().getSimpleName());
+                }
+                final SpeedLimit.Result result = r;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        limitBusy = false;
+                        if (result == null) return;   // 失敗したら、前の値のまま
+                        if (result.kmh != limitNow.kmh || result.assumed != limitNow.assumed) {
+                            Health.event("LIMIT " + result.kmh + (result.assumed ? " assumed" : ""));
+                        }
+                        limitNow = result;
+                        if (pane != null) pane.setLimit(result.kmh, result.assumed);
+                    }
+                });
+            }
+        }, "speed-limit").start();
+    }
+
+    private static java.util.List<SpeedLimit.Way> fetchWays(String url) throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(10000);
+        c.setRequestProperty("User-Agent", AGENT);
+        try {
+            if (c.getResponseCode() != 200) throw new java.io.IOException("HTTP " + c.getResponseCode());
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            try (java.io.InputStream in = c.getInputStream()) {
+                byte[] b = new byte[8192];
+                int n;
+                while ((n = in.read(b)) > 0 && out.size() < 512 * 1024) out.write(b, 0, n);
+            }
+            org.json.JSONArray els = new org.json.JSONObject(out.toString("UTF-8")).optJSONArray("elements");
+            java.util.List<SpeedLimit.Way> ways = new java.util.ArrayList<>();
+            if (els != null) for (int i = 0; i < els.length(); i++) {
+                org.json.JSONObject t = els.getJSONObject(i).optJSONObject("tags");
+                if (t == null) continue;
+                ways.add(new SpeedLimit.Way(t.optString("highway", null), t.optString("maxspeed", null),
+                        t.optString("name", null)));
+            }
+            return ways;
+        } finally {
+            c.disconnect();
         }
     }
 

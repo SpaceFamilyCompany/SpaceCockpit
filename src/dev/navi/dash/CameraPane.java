@@ -479,6 +479,13 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         hud.invalidate();
     }
 
+    /** 高速道路の最高速度。kmh が 0 なら消す。 */
+    void setLimit(int kmh, boolean assumed) {
+        hud.limitKmh = kmh;
+        hud.limitAssumed = assumed;
+        hud.invalidate();
+    }
+
     void clearPosition() {
         hud.lat = Double.NaN;
         hud.invalidate();
