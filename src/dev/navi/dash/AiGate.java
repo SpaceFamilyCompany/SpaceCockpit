@@ -7,7 +7,12 @@ package dev.navi.dash;
  */
 class AiGate {
     /** 録画の画質を下げる800MBより先に、AIを止める（MB）。 */
-    static final int KEEP = 1000, START = 1200;
+    /**
+     * 録画の画質を下げる800MBより先に、AIを止める（MB）。
+     * 前は 1000／1200 だったが、音楽や放送局のページ（WebView）と声の読み上げで空きが約1000MBに減り、
+     * AIが始められないまま「AI 休み中」が続いた（2026-12-03 19:27〜）。空き1030〜1140MBでもAIは問題なく動いていた。
+     */
+    static final int KEEP = 880, START = 1000;
     static final long REST_MS = 60000;
     /**
      * 空きの不足や熱が、この時間続いたら止める。AIを読み込む瞬間やカメラを開き直す瞬間の一時的な落ち込みでは止めない。
@@ -38,6 +43,10 @@ class AiGate {
         } else if (safe && freeMb >= START && (!stopped || now - stoppedAt >= REST_MS)) {
             on = true;
             reason = "";
+        } else {
+            // 始められない理由を出す（「準備中」のまま分からなくならないように）。
+            reason = thermal >= QualityPolicy.WARM ? "熱を冷ましています"
+                    : low || freeMb < START ? "メモリを空けています" : "休憩中";
         }
         return on;
     }
