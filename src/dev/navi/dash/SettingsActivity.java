@@ -71,6 +71,10 @@ public class SettingsActivity extends Activity {
         place.addView(label("「自動」は、開いてから約20秒で、AIが向きを決めます", 15, skin.sub));
         place.addView(choice("車線のはみ出しの音（補助）", OverlayService.LANE_WARN,
                 new String[] {"鳴らす", "鳴らさない"}, new int[] {0, 1}));
+        place.addView(choice("声のお知らせ", OverlayService.VOICE,
+                new String[] {"出す", "出さない"}, new int[] {0, 1}));
+        place.addView(choice("前に急に近づいたときの音（補助）", OverlayService.APPROACH,
+                new String[] {"鳴らす", "鳴らさない"}, new int[] {0, 1}));
         place.addView(choice("ウインカーの音をマイクで聞く（試し・音は残さない）", OverlayService.BLINK_MIC,
                 new String[] {"聞く", "聞かない"}, new int[] {0, 1}));
         right.addView(place, below2);

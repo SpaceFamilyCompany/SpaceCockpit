@@ -50,8 +50,26 @@ class CameraHud extends View {
     /** AIが動いていて、新しい結果があるときだけ true。 */
     boolean aiOn;
     final Tracker tracker = new Tracker();
-    /** レーダーの場所と大きさ。全画面のときは、映像全体に半透明で重ねる。 */
-    final RadarPlace radarPlace = new RadarPlace();
+    /** カメラの上に浮かぶ部品。指で動かし、2本指で大きさを変えられる。 */
+    final WidgetPlace rec = new WidgetPlace("rec", 28, 28, WidgetPlace.LEFT, 4, 6),
+            speed = new WidgetPlace("speed", 150, 40, WidgetPlace.LEFT, 36, 4),
+            counts = new WidgetPlace("counts", 240, 36, WidgetPlace.CENTER, 0, 0),
+            stats = new WidgetPlace("stats", 190, 56, WidgetPlace.RIGHT, 0, 0),
+            radarPlace = new WidgetPlace("radar", 110, 165, WidgetPlace.LEFT, 0, 40);
+    /** 押したときに先に調べる順（小さいものを先に）。 */
+    final WidgetPlace[] widgets = {rec, speed, counts, stats, radarPlace};
+    /** レーダーを長押しすると、道の上にも範囲を重ねる。 */
+    boolean radarFull;
+    /** 録画の印を出すか。CarPlay版では、CarPlayの「DASH」のボタンが赤くなるので出さない。 */
+    boolean showRec = true;
+
+    /** 部品の中に描くため、左上へ動かして大きさを合わせる。戻すときは restoreToCount。 */
+    private int enter(Canvas c, WidgetPlace p, float w, float h, float m) {
+        int save = c.save();
+        c.translate(p.ox(w, m, d), p.oy(h, m, d));
+        c.scale(p.scale, p.scale);
+        return save;
+    }
     /**
      * 車線の記憶（表示の割合）。基準の行 laneRefY での、覚えた線（mem）と今見えた線（see、見えなければ NaN）。
      * laneSlope は、1行下がるごとに線が外へずれる量（幅の割合 ÷ 高さの割合）。
@@ -60,6 +78,10 @@ class CameraHud extends View {
             seeLeft = Float.NaN, seeRight = Float.NaN, laneOffset = Float.NaN;
     int laneLevel;
     long laneAt = -1;
+    /** 知らせの係が出した、短い文字。 */
+    String notice;
+    int noticeKind;
+    long noticeUntil;
 
     float margin() { return 12 * d; }
     float density() { return d; }
@@ -91,13 +113,17 @@ class CameraHud extends View {
 
         fill.setColor(CYAN);
         if (!Float.isNaN(kmh)) {
+            int save = enter(c, speed, w, h, m);
             fill.setTextSize(30 * d);
             fill.setTextAlign(Paint.Align.LEFT);
-            c.drawText(String.format(Locale.US, "%.0f km/h", kmh), m + 48 * d, m + 36 * d, fill);
+            c.drawText(String.format(Locale.US, "%.0f km/h", kmh), 12 * d, 32 * d, fill);
+            c.restoreToCount(save);
         }
-        if (recording) {
+        if (recording && showRec) {
+            int save = enter(c, rec, w, h, m);
             fill.setColor(0xFFFF3B30);
-            c.drawCircle(m + 24 * d, m + 26 * d, 8 * d, fill);
+            c.drawCircle(14 * d, 14 * d, 8 * d, fill);
+            c.restoreToCount(save);
         }
         if (mode != FULL) return;
 
@@ -116,19 +142,26 @@ class CameraHud extends View {
                 target(c, t, age, t.unseen(now), w, h);
             }
             // 全画面のときは、道の上に範囲を重ねる。小さいレーダーは、どちらでも出す。
-            if (radarPlace.full) {
+            if (radarFull) {
                 laneMemory(c, w, h);
                 roadLayer(c, tracks, w, h);
             }
-            radar(c, tracks, radarPlace.ox(w, m, d), radarPlace.oy(h, m, d), radarPlace.scale);
+            int save = enter(c, radarPlace, w, h, m);
+            radar(c, tracks, 0, 0, 1);
+            c.restoreToCount(save);
             // 印があるときだけ動かす。枠が縮む短い間だけ、細かく描き直す。
             if (!tracks.isEmpty()) postInvalidateDelayed(50);
         }
         // 下のほうはハンドルで隠れるので、数字は上に置く。
-        counter(c, w / 2 - 80 * d, m + 22 * d, aiOn ? people : -1, Detection.PERSON);
-        counter(c, w / 2, m + 22 * d, aiOn ? bikes : -1, Detection.BIKE);
-        counter(c, w / 2 + 80 * d, m + 22 * d, aiOn ? vehicles : -1, Detection.VEHICLE);
-        stats(c, w - m - 16 * d, m + 26 * d);
+        int save = enter(c, counts, w, h, m);
+        counter(c, 40 * d, 22 * d, aiOn ? people : -1, Detection.PERSON);
+        counter(c, 120 * d, 22 * d, aiOn ? bikes : -1, Detection.BIKE);
+        counter(c, 200 * d, 22 * d, aiOn ? vehicles : -1, Detection.VEHICLE);
+        c.restoreToCount(save);
+        save = enter(c, stats, w, h, m);
+        stats(c, (stats.baseW - 4) * d, 14 * d);
+        c.restoreToCount(save);
+        noticeBanner(c, w, h);
     }
 
     /** 本体全体の様子。 */
@@ -255,7 +288,7 @@ class CameraHud extends View {
      * 危険（赤）と注意（黄）の範囲は、ふだんは縁だけ。何かが入ったら塗る。
      */
     private void radar(Canvas c, List<Tracker.Track> tracks, float x0, float y0, float k) {
-        float pw = RadarPlace.W * d * k, ph = RadarPlace.H * d * k;
+        float pw = radarPlace.baseW * d * k, ph = radarPlace.baseH * d * k;
         oval.set(x0, y0, x0 + pw, y0 + ph);
         cell.setColor(0xFF000000);
         cell.setAlpha(140);
@@ -293,7 +326,7 @@ class CameraHud extends View {
         line.setAlpha(255);
         // 自分の車。道に重ねているときは、覚えた車線の中のずれも見せる（軌道）。
         float carX = cx;
-        if (radarPlace.full && !Float.isNaN(laneOffset)) carX = cx + Math.max(-1.2f, Math.min(1.2f, laneOffset)) * laneW;
+        if (radarFull && !Float.isNaN(laneOffset)) carX = cx + Math.max(-1.2f, Math.min(1.2f, laneOffset)) * laneW;
         path.reset();
         path.moveTo(carX, base - 8 * d * k);
         path.lineTo(carX - 6 * d * k, base + 5 * d * k);
@@ -338,17 +371,23 @@ class CameraHud extends View {
                 alert && !toRight ? 255 : 200, false, alert && !toRight ? 6 : 3);
         if (!Float.isNaN(seeRight)) laneLine(c, w, h, seeRight, 1, alert && toRight ? alertColor : 0xFFFFFFFF,
                 alert && toRight ? 255 : 200, false, alert && toRight ? 6 : 3);
-        if (!alert) return;
-        String text = laneLevel >= Alarm.WARNING ? "車線をはみ出しています" : "車線に寄っています";
+    }
+
+    /** 知らせの短い文字（危険は赤、注意は黄、ほかは水色）。 */
+    private void noticeBanner(Canvas c, float w, float h) {
+        long now = SystemClock.elapsedRealtime();
+        if (notice == null || now > noticeUntil) return;
+        int color = noticeKind >= Notifier.DANGER ? RED : noticeKind == Notifier.CAUTION ? YELLOW : CYAN;
         fill.setTextSize(20 * d);
         fill.setTextAlign(Paint.Align.LEFT);
-        float tw = fill.measureText(text), y = h * 0.62f;
+        float tw = fill.measureText(notice), y = h * 0.62f;
         oval.set(w / 2 - tw / 2 - 14 * d, y - 26 * d, w / 2 + tw / 2 + 14 * d, y + 10 * d);
-        cell.setColor(alertColor);
-        cell.setAlpha(200);
+        cell.setColor(color);
+        cell.setAlpha(210);
         c.drawRoundRect(oval, 12 * d, 12 * d, cell);
         fill.setColor(0xFF000000);
-        c.drawText(text, w / 2 - tw / 2, y, fill);
+        c.drawText(notice, w / 2 - tw / 2, y, fill);
+        postInvalidateDelayed(noticeUntil - now + 20);
     }
 
     /** 基準の行の位置 x から、行0.66〜0.86の線を描く。side は左が-1、右が1（下ほど外へ）。 */

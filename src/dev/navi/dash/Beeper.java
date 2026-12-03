@@ -33,6 +33,20 @@ class Beeper {
         Health.event("ALARM level=" + level);
     }
 
+    /** 回数だけ鳴らす（知らせの係が、うるさくしない決まりを済ませたあとに使う）。 */
+    void play(int count) {
+        try {
+            if (tone == null) tone = new ToneGenerator(AudioManager.STREAM_MUSIC, 90);
+        } catch (RuntimeException e) {
+            Health.error("beeper", e);
+            return;
+        }
+        handler.removeCallbacks(beep);
+        for (int i = 0; i < count; i++) {
+            handler.postDelayed(beep, i * (long) (Alarm.BEEP_MS + Alarm.PAUSE_MS));
+        }
+    }
+
     void release() {
         handler.removeCallbacks(beep);
         if (tone != null) tone.release();

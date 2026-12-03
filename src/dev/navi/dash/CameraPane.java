@@ -102,7 +102,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         video.setSurfaceTextureListener(this);
         addView(video);
         hud = new CameraHud(context);
-        loadRadar();
+        loadWidgets();
+        hud.showRec = dual;
         hud.mode = hudMode;
         addView(hud);
         note = new TextView(context);
@@ -218,79 +219,93 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         }
     });
 
-    /** レーダーを動かしている間は、映像の操作（スワイプ・ダブルタップ）にしない。 */
-    private boolean radarDrag, radarMoved, radarScaling;
-    private float radarLastX, radarLastY;
-    private long radarDownAt;
-    private final android.view.ScaleGestureDetector radarZoom = new android.view.ScaleGestureDetector(getContext(),
+    /** 浮かぶ部品を動かしている間は、映像の操作（スワイプ・ダブルタップ）にしない。 */
+    private WidgetPlace held;
+    private boolean heldMoved, heldScaling;
+    private float heldLastX, heldLastY;
+    private long heldDownAt;
+    private final android.view.ScaleGestureDetector widgetZoom = new android.view.ScaleGestureDetector(getContext(),
             new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
         @Override public boolean onScale(android.view.ScaleGestureDetector g) {
-            radarScaling = true;
-            radarMoved = true;
-            hud.radarPlace.zoom(g.getScaleFactor());
+            if (held == null) return false;
+            heldScaling = true;
+            heldMoved = true;
+            held.zoom(g.getScaleFactor());
             hud.invalidate();
             return true;
         }
     });
 
-    private void loadRadar() {
-        android.content.SharedPreferences p = getContext().getSharedPreferences("dash", Context.MODE_PRIVATE);
-        RadarPlace r = hud.radarPlace;
-        r.x = p.getFloat("radarX", -1);
-        r.y = p.getFloat("radarY", -1);
-        r.scale = p.getFloat("radarScale", 1);
-        r.full = p.getBoolean("radarFull", false);
+    private android.content.SharedPreferences prefs() {
+        return getContext().getSharedPreferences("dash", Context.MODE_PRIVATE);
     }
 
-    private void saveRadar() {
-        RadarPlace r = hud.radarPlace;
-        getContext().getSharedPreferences("dash", Context.MODE_PRIVATE).edit()
-                .putFloat("radarX", r.x).putFloat("radarY", r.y).putFloat("radarScale", r.scale)
-                .putBoolean("radarFull", r.full).apply();
+    private void loadWidgets() {
+        android.content.SharedPreferences p = prefs();
+        for (WidgetPlace w : hud.widgets) {
+            w.x = p.getFloat("w_" + w.key + "_x", -1);
+            w.y = p.getFloat("w_" + w.key + "_y", -1);
+            w.scale = p.getFloat("w_" + w.key + "_s", 1);
+        }
+        hud.radarFull = p.getBoolean("radarFull", false);
+    }
+
+    private void saveWidget(WidgetPlace w) {
+        prefs().edit().putFloat("w_" + w.key + "_x", w.x).putFloat("w_" + w.key + "_y", w.y)
+                .putFloat("w_" + w.key + "_s", w.scale).putBoolean("radarFull", hud.radarFull).apply();
     }
 
     /**
-     * レーダーの上：1本指で動かす、2本指で大きさを変える、動かさずに長押しで、道に範囲を重ねるかを切り替える。
+     * 浮かぶ部品の上：1本指で動かす、2本指で大きさを変える。動かさずに長押しすると、
+     * レーダーは道に範囲を重ねるかを切り替え、ほかの部品は最初の場所と大きさに戻る。
      */
-    private boolean radarTouch(MotionEvent e) {
+    private boolean widgetTouch(MotionEvent e) {
         int act = e.getActionMasked();
         float w = hud.getWidth(), h = hud.getHeight(), m = hud.margin(), d = hud.density();
         if (act == MotionEvent.ACTION_DOWN) {
-            radarDrag = hud.mode == CameraHud.FULL && hud.radarPlace.hit(e.getX(), e.getY(), w, h, m, d);
-            if (!radarDrag) return false;
-            radarMoved = false;
-            radarScaling = false;
-            radarLastX = e.getX();
-            radarLastY = e.getY();
-            radarDownAt = SystemClock.uptimeMillis();
+            held = null;
+            if (hud.mode != CameraHud.FULL) return false;
+            for (WidgetPlace p : hud.widgets) {
+                if (p == hud.rec && !hud.showRec) continue;
+                if (p.hit(e.getX(), e.getY(), w, h, m, d)) { held = p; break; }
+            }
+            if (held == null) return false;
+            heldMoved = false;
+            heldScaling = false;
+            heldLastX = e.getX();
+            heldLastY = e.getY();
+            heldDownAt = SystemClock.uptimeMillis();
             return true;
         }
-        if (!radarDrag) return false;
-        radarZoom.onTouchEvent(e);
-        if (act == MotionEvent.ACTION_MOVE && e.getPointerCount() == 1 && !radarScaling) {
-            float dx = e.getX() - radarLastX, dy = e.getY() - radarLastY;
-            if (radarMoved || Math.hypot(dx, dy) > 8 * d) {
-                radarMoved = true;
-                hud.radarPlace.move(dx, dy, w, h, m, d);
-                radarLastX = e.getX();
-                radarLastY = e.getY();
+        if (held == null) return false;
+        widgetZoom.onTouchEvent(e);
+        if (act == MotionEvent.ACTION_MOVE && e.getPointerCount() == 1 && !heldScaling) {
+            float dx = e.getX() - heldLastX, dy = e.getY() - heldLastY;
+            if (heldMoved || Math.hypot(dx, dy) > 8 * d) {
+                heldMoved = true;
+                held.move(dx, dy, w, h, m, d);
+                heldLastX = e.getX();
+                heldLastY = e.getY();
                 hud.invalidate();
             }
         } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-            radarDrag = false;
-            if (!radarMoved && act == MotionEvent.ACTION_UP
-                    && SystemClock.uptimeMillis() - radarDownAt > 600) {
-                hud.radarPlace.full = !hud.radarPlace.full;
-                Health.event("RADAR full=" + hud.radarPlace.full);
+            if (!heldMoved && act == MotionEvent.ACTION_UP && SystemClock.uptimeMillis() - heldDownAt > 600) {
+                if (held == hud.radarPlace) {
+                    hud.radarFull = !hud.radarFull;
+                    Health.event("RADAR full=" + hud.radarFull);
+                } else {
+                    held.reset();
+                }
             }
-            saveRadar();
+            saveWidget(held);
+            held = null;
             hud.invalidate();
         }
         return true;
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
-        if (radarTouch(e)) return true;
+        if (widgetTouch(e)) return true;
         taps.onTouchEvent(e);
         if (!dual) return true;
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
@@ -332,6 +347,56 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private final int[][] laneRows = new int[LaneWatch.ROWS.length][];
 
     void setLaneWarn(boolean on) { laneOn = on; }
+
+    /** 知らせの係（V2）。音・声・画面の短い文字。 */
+    private Notifier notifier;
+    private Speaker speaker;
+    private final Approach approach = new Approach();
+    private boolean approachOn = true;
+    private final int[] apIds = new int[32];
+    private final float[] apX = new float[32], apB = new float[32];
+
+    void setApproachWarn(boolean on) { approachOn = on; }
+    void setVoice(boolean on) { notifier().voiceOn = on; }
+
+    private Notifier notifier() {
+        if (notifier != null) return notifier;
+        if (beeper == null) beeper = new Beeper(new android.os.Handler(android.os.Looper.getMainLooper()));
+        if (speaker == null) speaker = new Speaker(getContext());
+        notifier = new Notifier(new Notifier.Out() {
+            @Override public void beep(int count) { beeper.play(count); }
+            @Override public void say(String text) { speaker.say(text); }
+            @Override public void hush() { speaker.hush(); }
+            @Override public boolean speaking() { return speaker.speaking(); }
+            @Override public boolean inCall() { return speaker.inCall(); }
+            @Override public void show(String text, int kind) {
+                hud.notice = text;
+                hud.noticeKind = kind;
+                hud.noticeUntil = SystemClock.elapsedRealtime() + Notifier.SHOW_MS;
+                hud.invalidate();
+                Health.event("NOTICE kind=" + kind + " " + text);
+            }
+        });
+        return notifier;
+    }
+
+    /** 前の車や人に、急に近づいていないかを見る。 */
+    private void checkApproach(long at) {
+        if (!approachOn) return;
+        java.util.List<Tracker.Track> list = hud.tracker.confirmedNow();
+        int n = 0;
+        for (Tracker.Track t : list) {
+            if (n == apIds.length) break;
+            apIds[n] = t.id;
+            apX[n] = (t.left + t.right) / 2;
+            apB[n] = t.bottom;
+            n++;
+        }
+        int level = approach.step(apIds, apX, apB, n, at);
+        if (level == Alarm.DANGER) notifier().post(Notifier.DANGER, "front", "前に近づいています", SystemClock.elapsedRealtime());
+        else if (level == Alarm.WARNING) notifier().post(Notifier.CAUTION, "front", "前との間が詰まっています", SystemClock.elapsedRealtime());
+        if (level > 0) Health.event("APPROACH level=" + level + " ttc=" + approach.lastTtc);
+    }
 
     /** 見つけたものの記録（録画に重ねるため）。前のカメラだけ。 */
     private Trace trace;
@@ -375,16 +440,16 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         int shown = quiet ? 0 : level;
         if (shown != hud.laneLevel) {
             if (shown > 0 || hud.laneLevel > 0) Health.event("LANE level=" + level + (quiet ? " quiet (blinker)" : "")
-                    + (hud.radarPlace.full ? "" : " (radar small)"));
+                    + (hud.radarFull ? "" : " (radar small)"));
             if (trace != null && shown > 0) trace.lane(System.currentTimeMillis(), shown);
         }
         hud.laneLevel = shown;
         if (shown > 0) hud.laneAt = now;
-        if (hud.radarPlace.full) hud.invalidate();
-        // はみ出しの音は、道に範囲を重ねている（レーダーの全画面）ときだけ鳴らす。所長の決定（2026-12-03）。
-        if (shown == 0 || !hud.radarPlace.full) return;
-        if (beeper == null) beeper = new Beeper(new android.os.Handler(android.os.Looper.getMainLooper()));
-        beeper.warn(shown, now);
+        if (hud.radarFull) hud.invalidate();
+        // はみ出しの知らせは、道に範囲を重ねている（レーダーの全画面）ときだけ出す。所長の決定（2026-12-03）。
+        if (shown == 0 || !hud.radarFull) return;
+        notifier().post(Notifier.CAUTION, "lane",
+                shown >= Alarm.WARNING ? "車線をはみ出しています" : "車線に寄っています", now);
     }
 
     void setHud(int mode) {
@@ -550,6 +615,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                     lastFound = found.size();
                     hud.tracker.update(found, at, region);
                     if (trace != null) trace.objects(System.currentTimeMillis(), hud.tracker.confirmedNow());
+                    checkApproach(at);
                     hud.aiOn = live;
                     hud.invalidate();
                 }
@@ -603,6 +669,11 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             beeper.release();
             beeper = null;
         }
+        if (speaker != null) {
+            speaker.release();
+            speaker = null;
+        }
+        notifier = null;
         removeCallbacks(look);
         if (detector != null) detector.close();
         detector = null;
