@@ -38,6 +38,14 @@ final class LaneWatch {
 
     boolean learned() { return learned; }
 
+    /** 曲がった後などに、今の道の車線を覚え直させる。 */
+    void forget() {
+        learned = false;
+        pairRun = 0;
+        sumL = 0;
+        sumR = 0;
+    }
+
     private float left = LEFT0, right = RIGHT0, lastL = LEFT0, lastR = RIGHT0;
     private int missL = 99, missR = 99, noticeRun, warningRun;
     private final float[] candL = new float[64], candR = new float[64];
@@ -184,7 +192,9 @@ final class LaneWatch {
      */
     static void mask(int[][] rows, float l, float t, float r, float b) {
         float below = b + (b - t) * MASK_BELOW;
-        int x0 = Math.max(0, Math.round(l * W) - 4), x1 = Math.min(W - 1, Math.round(r * W) + 4);
+        // 光は車の幅より少し外へにじむので、横にも幅の MASK_SIDE 倍と8画素だけ広げる。
+        int pad = Math.round((r - l) * W * MASK_SIDE) + 8;
+        int x0 = Math.max(0, Math.round(l * W) - pad), x1 = Math.min(W - 1, Math.round(r * W) + pad);
         if (x1 <= x0) return;
         for (int i = 0; i < rows.length; i++) {
             if (rows[i] == null) continue;
@@ -195,7 +205,7 @@ final class LaneWatch {
         }
     }
 
-    static final float MASK_BELOW = 0.5f;
+    static final float MASK_BELOW = 0.5f, MASK_SIDE = 0.06f;
     /** 見えた車線の幅が、覚えた幅からこの割合より違えば、どちらかは線ではない。 */
     static final float WIDTH_TOL = 0.3f;
 

@@ -468,23 +468,38 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     void setBlinker(BlinkerMic b) { blinker = b; }
 
     /** 前のカメラの映像（raw）から、車線を調べる行を、幅480・高さ270の位置に直して取り出す。 */
+    private final int[][] band = new int[Stillness.ROWS][];
+    private long bandAt = -Stillness.GAP_MS;
+
+    /** 映像全体を幅480・高さ270に直したときの y の行を、画面の映像から取る（灰色）。見えない行は null。 */
+    private int[] sampleRow(int y270, int[] out, float vw, float vh) {
+        float yv = y270 / 270f * frameH;
+        int yr = Math.round(yv * RAW_H / vh);
+        if (yr < 0 || yr >= RAW_H) return null;
+        raw.getPixels(laneRow, 0, RAW_W, 0, yr, RAW_W, 1);
+        if (out == null) out = new int[LaneWatch.W];
+        for (int x = 0; x < LaneWatch.W; x++) {
+            float xv = x / (float) LaneWatch.W * frameW - (frameW - vw) / 2;
+            int xr = Math.round(xv * RAW_W / vw);
+            if (xr < 0 || xr >= RAW_W) { out[x] = 0; continue; }
+            out[x] = LaneWatch.gray(laneRow[xr]);
+        }
+        return out;
+    }
+
     private void checkLane(long now) {
         if (!laneOn || frameW <= 0 || frameH <= 0) return;
         float vw = video.getWidth(), vh = video.getHeight();
         if (vw <= 0 || vh <= 0) return;
         for (int i = 0; i < LaneWatch.ROWS.length; i++) {
-            float yv = LaneWatch.ROWS[i] / 270f * frameH;
-            int yr = Math.round(yv * RAW_H / vh);
-            if (yr < 0 || yr >= RAW_H) { laneRows[i] = null; continue; }
-            raw.getPixels(laneRow, 0, RAW_W, 0, yr, RAW_W, 1);
-            int[] out = laneRows[i] != null ? laneRows[i] : new int[LaneWatch.W];
-            for (int x = 0; x < LaneWatch.W; x++) {
-                float xv = x / (float) LaneWatch.W * frameW - (frameW - vw) / 2;
-                int xr = Math.round(xv * RAW_W / vw);
-                if (xr < 0 || xr >= RAW_W) { out[x] = 0; continue; }
-                out[x] = LaneWatch.gray(laneRow[xr]);
+            laneRows[i] = sampleRow(LaneWatch.ROWS[i], laneRows[i], vw, vh);
+        }
+        // 止まっているかを見る帯（建物や電柱のあたり）。1秒に1回だけ取る。
+        if (now - bandAt >= Stillness.GAP_MS) {
+            bandAt = now;
+            for (int i = 0; i < Stillness.ROWS; i++) {
+                band[i] = sampleRow(Stillness.Y0 + i * Stillness.YSTEP, band[i], vw, vh);
             }
-            laneRows[i] = out;
         }
         // 見つけた車や人の真下では、線を探さない（前の車の下の光を線と見ないため）。枠は録画全体の割合に直す。
         for (Tracker.Track t : hud.tracker.confirmedNow()) {
@@ -493,14 +508,20 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         int level = lane.step(laneRows);
         // 止まっているときは、車線の知らせを出さない（駐車場のフェンスを車線と見て鳴ったため、2026-12-03）。
         // GPSの速さが分かれば、そちらを使う。
-        boolean still = stillness.step(laneRows, now);
+        boolean still = stillness.step(band, now);
         // 動き出して10秒たつまでは、知らせを出さない（駐車場の中や、雨粒で一瞬動いたと見えたとき）。
         boolean hold = !stillness.settled(now);
+        // 曲がっている間と直後は鳴らさず、曲がった先の道の車線を覚え直す。
+        boolean turning = stillness.turning(now);
+        if (turning) {
+            lane.forget();
+            hold = true;
+        }
         if (!Float.isNaN(hud.kmh)) {
             still = hud.kmh < 3;
             hold = hud.kmh < 10;
         }
-        if (still != hud.stopped) Health.event("STILL " + (still ? "stopped" : "moving"));
+        if (still != hud.stopped) Health.event("STILL " + (still ? "stopped" : "moving") + String.format(java.util.Locale.US, " ratio=%.2f", stillness.lastRatio));
         hud.stopped = still;
         // HUDに、覚えた車線と今見えている線を渡す（映像の表示の割合に直す）。
         float sx = frameW / LaneWatch.W, off = (frameW - vw) / 2;
