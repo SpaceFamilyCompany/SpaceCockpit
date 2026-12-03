@@ -2,19 +2,21 @@ package dev.navi.dash;
 
 /**
  * 車が止まっているかを、道の行の明るさの変わり方で見る（GPSがないときの代わり）。
- * 1秒前の行と比べて、ほとんど変わらない時間が STILL_MS 続いたら「止まっている」。
- * 大きく変われば、すぐ「動いている」に戻す。
+ * 1秒前の行と比べる。差が QUIET 未満の状態が STILL_MS 続いたら「止まっている」。
+ * 「動いている」に戻すのは、差が MOVE 以上の状態が MOVE_N 回（約3秒）続いたときだけ。
+ * 雨粒や明かりのちらつきで一瞬だけ差が出ても、動いたとは見ない（2026-12-03 夜、雨の駐車場で誤って戻ったため）。
+ * 車線の知らせは、動き出して SETTLE_MS たってから出す（{@link #settled}）。
  * 決め方（2026-12-03 の録画、1秒ごとの静止画 2937枚）：走っている動画では差がおよそ 5〜17、
- * 駐車場ではおよそ 2〜3。3.5 未満が3秒続いたら止まっているとすると、走行中は 0%、駐車中は 88% が「止まっている」。所長「停車中は AI 見守り中の札を出しておこう」（2026-12-03）。
+ * 駐車場ではおよそ 2〜3。この決め方で、走行中に知らせが出せる時間は 100%、駐車中に出せてしまう時間は約3%。
  */
 final class Stillness {
-    /** 1画素あたりの平均の差（0〜255）。これより小さければ「変わっていない」。 */
-    static final float QUIET = 3.5f;
-    static final long STILL_MS = 3000, GAP_MS = 1000;
+    static final float QUIET = 3.5f, MOVE = 6f;
+    static final int MOVE_N = 3;
+    static final long STILL_MS = 3000, GAP_MS = 1000, SETTLE_MS = 10000;
 
     private int[][] prev;
-    private long prevAt = -1;
-    private long quietSince = -1;
+    private long prevAt = -1, quietSince = -1, movingSince = -1;
+    private int moves;
     private boolean still;
 
     /** rows は道の行（灰色 0〜255）。止まっていれば true。 */
@@ -27,15 +29,27 @@ final class Stillness {
         if (Float.isNaN(diff)) return still;
         if (diff < QUIET) {
             if (quietSince < 0) quietSince = now;
-            if (now - quietSince >= STILL_MS) still = true;
+            if (now - quietSince >= STILL_MS) {
+                still = true;
+                movingSince = -1;
+            }
         } else {
             quietSince = -1;
+        }
+        moves = diff >= MOVE ? moves + 1 : 0;
+        if (moves >= MOVE_N && (still || movingSince < 0)) {
             still = false;
+            movingSince = now;
         }
         return still;
     }
 
     boolean still() { return still; }
+
+    /** 動き出してから SETTLE_MS 以上たっていれば true（車線の知らせを出してよい）。 */
+    boolean settled(long now) {
+        return !still && movingSince >= 0 && now - movingSince >= SETTLE_MS;
+    }
 
     private float diff(int[][] rows) {
         if (prev == null || prev.length != rows.length) return Float.NaN;

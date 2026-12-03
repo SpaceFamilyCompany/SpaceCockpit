@@ -432,7 +432,12 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         // 止まっているときは、車線の知らせを出さない（駐車場のフェンスを車線と見て鳴ったため、2026-12-03）。
         // GPSの速さが分かれば、そちらを使う。
         boolean still = stillness.step(laneRows, now);
-        if (!Float.isNaN(hud.kmh)) still = hud.kmh < 3;
+        // 動き出して10秒たつまでは、知らせを出さない（駐車場の中や、雨粒で一瞬動いたと見えたとき）。
+        boolean hold = !stillness.settled(now);
+        if (!Float.isNaN(hud.kmh)) {
+            still = hud.kmh < 3;
+            hold = hud.kmh < 10;
+        }
         if (still != hud.stopped) Health.event("STILL " + (still ? "stopped" : "moving"));
         hud.stopped = still;
         // HUDに、覚えた車線と今見えている線を渡す（映像の表示の割合に直す）。
@@ -444,10 +449,10 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         hud.seeLeft = Float.isNaN(lane.seenLeft) ? Float.NaN : (lane.seenLeft * sx - off) / vw;
         hud.seeRight = Float.isNaN(lane.seenRight) ? Float.NaN : (lane.seenRight * sx - off) / vw;
         hud.laneOffset = lane.offset();
-        boolean quiet = still || (blinker != null && blinker.active(now));
+        boolean quiet = still || hold || (blinker != null && blinker.active(now));
         int shown = quiet ? 0 : level;
         if (shown != hud.laneLevel) {
-            if (shown > 0 || hud.laneLevel > 0) Health.event("LANE level=" + level + (still ? " quiet (stopped)" : quiet ? " quiet (blinker)" : "")
+            if (shown > 0 || hud.laneLevel > 0) Health.event("LANE level=" + level + (still ? " quiet (stopped)" : hold ? " quiet (starting)" : quiet ? " quiet (blinker)" : "")
                     + (hud.radarFull ? "" : " (radar small)"));
             if (trace != null && shown > 0) trace.lane(System.currentTimeMillis(), shown);
         }
