@@ -72,9 +72,9 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private static boolean soloShown;
     private static OverlayService running;
     private static final long MENU_MS = 5000, OWN_CHECK_MS = 80;
-    private static final int CLOCK = 0, HUD = 1, AMA = 2, MUSIC = 3, STATION = 4;
+    private static final int CLOCK = 0, HUD = 1, STATION = 2;
     private static final int FILL = ViewGroup.LayoutParams.MATCH_PARENT;
-    private static final long STALE_MS = 5000, MUSIC_IDLE_MS = 60000;
+    private static final long STALE_MS = 5000, PAGE_IDLE_MS = 60000;
     private static final String CHANNEL = "overlay";
     private static final String STOP_RECORD = "dev.navi.dash.STOP_RECORD";
 
@@ -91,12 +91,10 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private Skin skin;
 
     private OwnLayout root;
-    private final FrameLayout[] pages = new FrameLayout[5];
+    private final FrameLayout[] pages = new FrameLayout[3];
     /** スペファミニュース（放送局）。一度開いたら、ほかのページに移っても、聞き続けられるように残す。 */
     private android.webkit.WebView station;
-    private TextView clock, day, speed, sky, musicNote;
-    private WebView ama, music;
-    private boolean musicPlaying;
+    private TextView clock, day, speed, sky;
     private int page;
 
     private final DriveData drive = new DriveData();
@@ -272,28 +270,21 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     };
     private String lastStatus = "なし";
 
-    private final Runnable closeIdleMusic = new Runnable() {
-        @Override public void run() { if (!musicPlaying && page != MUSIC) dropMusic(); }
-    };
-
     /**
-     * 天ノ音と放送局のページも、見ていなくて、音も鳴っていなければ閉じる。
+     * 放送局のページは、見ていなくて、音も鳴っていなければ閉じる。
      * WebView は1つ動いているだけで約160MBを使い、AIを始める空きが足りなくなった（2026-12-03 19:27〜）。
      * 鳴っているかは、ページの中の audio と video が止まっているかで見る。
      */
     private final Runnable closeIdlePages = new Runnable() {
         @Override public void run() {
-            if (page != AMA) closeIfSilent(ama, new Runnable() { @Override public void run() { dropAma(); } });
             if (page != STATION) closeIfSilent(station, new Runnable() { @Override public void run() { dropStation(); } });
         }
     };
 
     /**
-     * 音が鳴っているか。放送局は audio、天ノ音は再生ボタン（#play の aria-pressed）で見る。
-     * 放送局の飾りの動画は音を消して流れ続けるので、音の出ないものは数えない。
+     * 音が鳴っているか。放送局の飾りの動画は音を消して流れ続けるので、音の出ないものは数えない。
      */
     private static final String PLAYING_JS = "(function(){try{"
-            + "var p=document.querySelector('#play');if(p&&p.getAttribute('aria-pressed')==='true')return true;"
             + "return Array.prototype.some.call(document.querySelectorAll('audio,video'),"
             + "function(m){return !m.paused&&!m.ended&&!m.muted&&m.volume>0;});}catch(e){return true;}})()";
 
@@ -306,7 +297,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                     Health.event("PAGE closed (idle) freeMb=" + freeMb);
                 } else {
                     // 鳴っている（か分からない）ときは、あとでもう一度見る。
-                    handler.postDelayed(closeIdlePages, MUSIC_IDLE_MS);
+                    handler.postDelayed(closeIdlePages, PAGE_IDLE_MS);
                 }
             }
         });
@@ -454,8 +445,6 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         hidePane();
         if (camera != null) camera.close();
         if (cabin != null) cabin.close();
-        dropMusic();
-        dropAma();
         if (root != null && root.getParent() != null) windows.removeViewImmediate(root);
         for (View v : new View[] {ball, menu}) {
             if (v != null && v.getParent() != null) windows.removeViewImmediate(v);
@@ -598,9 +587,9 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             Health.event("ZLINK " + status);
         }
         if ("PHONE_CALL_ON".equals(status)) {
-            // 通話が終わっても、自動では再生しない。
-            pause(ama);
-            pause(music);
+            // 放送局の音を止める。通話が終わっても、自動では再生しない。
+            if (station != null) station.evaluateJavascript(
+                    "document.querySelectorAll('audio,video').forEach(function(m){m.pause();})", null);
         }
         if (!state.status(status)) return;
         applyVisibility();
@@ -619,7 +608,6 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (full) lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         else lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         windows.updateViewLayout(root, lp);
-        applyTyping();
         // 左の画面を開いていても、丸いボタンは右端に残す。隠すのは、通話中やCarPlayを離れたときだけ。
         // 単体版では、同じ操作が左の画面にあるので出さない。
         ball.setVisibility(mode == PanelState.Mode.HIDDEN || state.solo() ? View.GONE : View.VISIBLE);
@@ -890,7 +878,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 + " ai=" + (pane == null ? "off" : pane.aiState())
                 + " view=" + (pane == null ? "off" : pane.viewState())
                 + " cabinRecording=" + cabinRecording
-                + " page=" + page + " ama=" + (ama != null) + " music=" + (music != null);
+                + " page=" + page + " station=" + (station != null);
     }
 
     /** 確認用。項目の名前と、出しているかどうかだけを出す。 */
@@ -916,16 +904,11 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         pages[CLOCK].addView(clockPage(), new FrameLayout.LayoutParams(FILL, FILL));
         hud = new HudView(this, drive, skin);
         pages[HUD].addView(hud, new FrameLayout.LayoutParams(FILL, FILL));
-        musicNote = label("", 16, skin.text);
-        musicNote.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { dropMusic(); openMusic(); }
-        });
-        pages[MUSIC].addView(musicNote, new FrameLayout.LayoutParams(FILL, FILL));
         // スペースダッシュボード（026）と同じメニュー。下のアイコンの列を左右、項目を上下で選ぶ。
         FrameLayout body = new FrameLayout(this);
         body.addView(stage, new FrameLayout.LayoutParams(FILL, FILL));
         xmb = new XmbBar(this, skin);
-        String[][] pagesInfo = {{"◷", "時計"}, {"◈", "HUD"}, {"♫", "天ノ音"}, {"♪", "音楽"}, {"✦", "放送局"}};
+        String[][] pagesInfo = {{"◷", "時計"}, {"◈", "HUD"}, {"✦", "放送局"}};
         for (int i = 0; i < pagesInfo.length; i++) {
             final int index = i;
             xmb.add(pagesInfo[i][0], pagesInfo[i][1], new XmbBar.Category() {
@@ -1011,141 +994,20 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             pages[i].setTranslationX(i == index ? 0 : WIDTH * 2);
         }
         if (xmb != null && xmb.at() != index) xmb.mark(index);
-        handler.removeCallbacks(closeIdleMusic);
         handler.removeCallbacks(closeIdlePages);
-        if (index == AMA) openAma();
-        if (index == MUSIC) openMusic();
         if (index == STATION && station == null) {
             station = Station.create(this);
             pages[STATION].addView(station, new FrameLayout.LayoutParams(FILL, FILL));
         }
         // 見ていないページは、1分たっても鳴っていなければ閉じる。
-        if (music != null && index != MUSIC) handler.postDelayed(closeIdleMusic, MUSIC_IDLE_MS);
-        if ((ama != null && index != AMA) || (station != null && index != STATION)) {
-            handler.postDelayed(closeIdlePages, MUSIC_IDLE_MS);
-        }
-        applyTyping();
+        if (station != null && index != STATION) handler.postDelayed(closeIdlePages, PAGE_IDLE_MS);
         showWeather();
-    }
-
-    // ---- 天ノ音とスペースミュージック ----
-
-    private void openAma() {
-        if (ama != null) return;
-        try {
-            ama = AmaNoNe.create(this, new AmaNoNe.Listener() {
-                @Override public void onMessage(String m) {
-                    if ("navi:play".equals(m)) pause(music);
-                    else shareVolume(m, ama, music);
-                }
-                @Override public void onGone() {
-                    handler.post(new Runnable() { @Override public void run() { dropAma(); } });
-                }
-            });
-            pages[AMA].addView(ama, new FrameLayout.LayoutParams(FILL, FILL));
-        } catch (RuntimeException e) {
-            ama = null;
-        }
-    }
-
-    private void openMusic() {
-        if (music != null) return;
-        musicNote.setText("スペースミュージックを開いています…");
-        try {
-            music = Music.create(this, new Music.Listener() {
-                @Override public void onMessage(String m) {
-                    if ("navi:url:on".equals(m) || "navi:url:off".equals(m)) {
-                        urlOpen = m.endsWith(":on");
-                        applyTyping();
-                        return;
-                    }
-                    boolean playing = "navi:play".equals(m);
-                    if (!playing && !"navi:stop".equals(m)) {
-                        shareVolume(m, music, ama);
-                        return;
-                    }
-                    musicPlaying = playing;
-                    handler.removeCallbacks(closeIdleMusic);
-                    if (playing) pause(ama);
-                    else if (page != MUSIC) handler.postDelayed(closeIdleMusic, MUSIC_IDLE_MS);
-                }
-                @Override public void onLoaded(boolean ok) {
-                    if (!ok) musicFailed();
-                    else if (music != null) music.setVisibility(View.VISIBLE);
-                }
-                @Override public void onGone() { musicFailed(); }
-            });
-            music.setVisibility(View.INVISIBLE);
-            pages[MUSIC].addView(music, new FrameLayout.LayoutParams(FILL, FILL));
-        } catch (RuntimeException e) {
-            musicFailed();
-        }
-    }
-
-    /** スペースミュージックで、URLの追加を開いているか。 */
-    private boolean urlOpen;
-
-    /**
-     * 単体版でURLの追加を開いている間だけ、キーボードを使えるようにする。
-     * CarPlay版では、CarPlay への入力を奪わないように、いつも使えないままにする。
-     */
-    private void applyTyping() {
-        if (root == null || root.getParent() == null) return;
-        boolean typing = urlOpen && music != null && page == MUSIC && state.solo()
-                && state.mode() == PanelState.Mode.FULL;
-        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) root.getLayoutParams();
-        int flags = typing ? lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                : lp.flags | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-        if (flags == lp.flags) return;
-        lp.flags = flags;
-        lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
-        windows.updateViewLayout(root, lp);
-    }
-
-    private void musicFailed() {
-        handler.post(new Runnable() {
-            @Override public void run() {
-                dropMusic();
-                musicNote.setText("つながりません。Tailscale を確認して、\nここを押すともう一度開きます。");
-            }
-        });
-    }
-
-    private void dropAma() { destroy(ama); ama = null; }
-
-    private void dropMusic() {
-        handler.removeCallbacks(closeIdleMusic);
-        musicPlaying = false;
-        destroy(music);
-        music = null;
-        urlOpen = false;
-        applyTyping();
     }
 
     private void destroy(WebView web) {
         if (web == null) return;
         if (web.getParent() != null) ((ViewGroup) web.getParent()).removeView(web);
         web.destroy();
-    }
-
-    private void pause(WebView web) {
-        if (web != null) web.evaluateJavascript("window.naviPause&&naviPause()", null);
-    }
-
-    private void shareVolume(String message, WebView from, WebView other) {
-        if ("navi:ready".equals(message)) {
-            sendVolume(from, prefs.getInt("volume", 60));
-        } else if (message != null && message.matches("navi:volume:\\d{1,3}")) {
-            int value = Math.min(100, Integer.parseInt(message.substring("navi:volume:".length())));
-            prefs.edit().putInt("volume", value).apply();
-            sendVolume(other, value);
-        }
-    }
-
-    private void sendVolume(WebView web, int value) {
-        if (web != null) {
-            web.evaluateJavascript("window.naviVolume&&naviVolume(" + value + ")", null);
-        }
     }
 
     // ---- 時計・速度・天気 ----
@@ -1197,9 +1059,6 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private void showWeather() {
         if (weather == null) return;
         if (sky != null) set(sky, "天気: " + weather.text());
-        if (ama != null) {
-            ama.evaluateJavascript("window.naviWeather&&naviWeather('" + weather.kind() + "')", null);
-        }
     }
 
     @Override

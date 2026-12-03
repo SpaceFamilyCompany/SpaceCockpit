@@ -47,10 +47,6 @@ public class MainActivity extends Activity implements LocationListener, Runnable
     static final String ZLINK = "com.zjinnova.zlink";
     static final String ZLINK_MAIN = "com.zjinnova.android.zlink.features.main.MainActivity";
     private static final int COLUMNS = 4;
-    private static final int AMA_PAGE = 3;
-    private static final int MUSIC_PAGE = 4;
-    /** 再生していない音楽ページを閉じて、メモリを空けるまでの時間。 */
-    private static final long MUSIC_IDLE_MS = 60000;
     private static final int FILL = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
     /** これより古い測位は、今の速度として表示しない。 */
@@ -76,28 +72,11 @@ public class MainActivity extends Activity implements LocationListener, Runnable
     private Pager pager;
     private GridLayout grid;
     private TextView dots;
-    private FrameLayout amaHolder;
-    /** 初めて開いたときに作り、スキンを変えても使い続ける。 */
-    private WebView ama;
-    private FrameLayout musicHolder;
-    private TextView musicNote;
-    private WebView music;
-    private boolean musicPlaying;
-    private final Runnable closeIdleMusic = new Runnable() {
-        @Override public void run() {
-            if (!musicPlaying && pager.current() != MUSIC_PAGE) dropMusic();
-        }
-    };
-
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences("dash", MODE_PRIVATE);
-        if (!prefs.getBoolean("sw_cleared", false)) {
-            Music.clearServiceWorker(this);
-            prefs.edit().putBoolean("sw_cleared", true).apply();
-        }
         locations = getSystemService(LocationManager.class);
         asked = state != null && state.getBoolean("asked");
         probe = new ZlinkProbe(prefs, null, null);
@@ -134,12 +113,6 @@ public class MainActivity extends Activity implements LocationListener, Runnable
         pager.addView(homePage());
         pager.addView(drivePage());
         pager.addView(hudPage());
-        pager.addView(amaPage());
-        pager.addView(musicPage());
-        // 天ノ音の右側（スライダーと再生ボタン）では、ページを切り替えない。
-        pager.setNoSwipe(amaHolder, dp(236), dp(50));
-        // 音楽ページは、再生位置を動かせるように全体を対象にする。下の ●○ で切り替える。
-        pager.setNoSwipe(musicHolder, -1, 0);
         root.addView(pager, new LinearLayout.LayoutParams(FILL, 0, 1f));
 
         LinearLayout bar = new LinearLayout(this);
@@ -166,11 +139,6 @@ public class MainActivity extends Activity implements LocationListener, Runnable
                 StringBuilder s = new StringBuilder();
                 for (int n = 0; n < pager.getChildCount(); n++) s.append(n == i ? "● " : "○ ");
                 dots.setText(s.toString().trim());
-                if (i == AMA_PAGE) showAma();
-                sendWeather();
-                handler.removeCallbacks(closeIdleMusic);
-                if (i == MUSIC_PAGE) showMusic();
-                else if (music != null) handler.postDelayed(closeIdleMusic, MUSIC_IDLE_MS);
             }
         });
         setContentView(root);
@@ -247,123 +215,10 @@ public class MainActivity extends Activity implements LocationListener, Runnable
         return page;
     }
 
-    private View amaPage() {
-        LinearLayout page = column();
-        amaHolder = new FrameLayout(this);
-        page.addView(amaHolder, new LinearLayout.LayoutParams(FILL, 0, 1f));
-        if (ama != null) attachAma();
-        return page;
-    }
-
-    // ---- スペースミュージック ----
-
-    private View musicPage() {
-        LinearLayout page = column();
-        musicHolder = new FrameLayout(this);
-        musicNote = label("", 20, skin.text);
-        musicNote.setPadding(dp(24), 0, dp(24), 0);
-        musicNote.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { dropMusic(); showMusic(); }
-        });
-        musicHolder.addView(musicNote, new FrameLayout.LayoutParams(FILL, FILL));
-        page.addView(musicHolder, new LinearLayout.LayoutParams(FILL, 0, 1f));
-        if (music != null) attachMusic();
-        return page;
-    }
-
-    private void showMusic() {
-        if (music != null) return;
-        musicNote.setText("スペースミュージックを開いています…");
-        try {
-            music = Music.create(this, new Music.Listener() {
-                @Override public void onMessage(String m) {
-                    boolean playing = "navi:play".equals(m);
-                    if (!playing && !"navi:stop".equals(m)) {
-                        shareVolume(m, music, ama);
-                        return;
-                    }
-                    musicPlaying = playing;
-                    handler.removeCallbacks(closeIdleMusic);
-                    if (playing) pause(ama);
-                    else if (pager.current() != MUSIC_PAGE) {
-                        handler.postDelayed(closeIdleMusic, MUSIC_IDLE_MS);
-                    }
-                }
-                @Override public void onLoaded(boolean ok) {
-                    if (ok) {
-                        if (music != null) music.setVisibility(View.VISIBLE);
-                    } else {
-                        musicFailed();
-                    }
-                }
-                @Override public void onGone() { musicFailed(); }
-            });
-        } catch (RuntimeException e) {
-            musicFailed();
-            return;
-        }
-        music.setVisibility(View.INVISIBLE);
-        attachMusic();
-    }
-
-    private void musicFailed() {
-        // WebView からの通知が終わってから閉じる。
-        handler.post(new Runnable() {
-            @Override public void run() {
-                dropMusic();
-                musicNote.setText("スペースミュージックにつながりません。\n"
-                        + "Tailscale がオンか確認して、ここを押すともう一度開きます。");
-            }
-        });
-    }
-
-    private void attachMusic() {
-        if (music.getParent() != null) ((ViewGroup) music.getParent()).removeView(music);
-        musicHolder.addView(music, new FrameLayout.LayoutParams(FILL, FILL));
-    }
-
-    private void dropMusic() {
-        handler.removeCallbacks(closeIdleMusic);
-        musicPlaying = false;
-        if (music == null) return;
-        if (music.getParent() != null) ((ViewGroup) music.getParent()).removeView(music);
-        music.destroy();
-        music = null;
-    }
-
-    /** 音量は、天ノ音とスペースミュージックで共通の1つ（0〜100）。 */
-    private void shareVolume(String message, WebView from, WebView other) {
-        if ("navi:ready".equals(message)) {
-            sendVolume(from, prefs.getInt("volume", 60));
-        } else if (message != null && message.matches("navi:volume:\\d{1,3}")) {
-            int value = Math.min(100, Integer.parseInt(message.substring("navi:volume:".length())));
-            prefs.edit().putInt("volume", value).apply();
-            sendVolume(other, value);
-        }
-    }
-
-    private void sendVolume(WebView web, int value) {
-        if (web != null) {
-            web.evaluateJavascript("window.naviVolume&&naviVolume(" + value + ")", null);
-        }
-    }
-
-    /** もう片方の音楽を止める。 */
-    private void pause(WebView web) {
-        if (web != null) web.evaluateJavascript("window.naviPause&&naviPause()", null);
-    }
-
     // ---- 天気 ----
 
     private void showWeather() {
         if (weatherText != null) set(weatherText, weather.text());
-        sendWeather();
-    }
-
-    /** 天ノ音に今の天気を伝える。渡すのは決まった単語だけ。 */
-    private void sendWeather() {
-        if (ama == null) return;
-        ama.evaluateJavascript("window.naviWeather&&naviWeather('" + weather.kind() + "')", null);
     }
 
     private void pickWeather() {
@@ -397,40 +252,9 @@ public class MainActivity extends Activity implements LocationListener, Runnable
                 }).setNegativeButton("やめる", null).show();
     }
 
-    private void showAma() {
-        if (ama != null) return;
-        try {
-            ama = AmaNoNe.create(this, new AmaNoNe.Listener() {
-                @Override public void onMessage(String m) {
-                    if ("navi:play".equals(m)) pause(music);
-                    else shareVolume(m, ama, music);
-                }
-                @Override public void onGone() { dropAma(); }
-            });
-        } catch (RuntimeException e) {
-            Toast.makeText(this, "天ノ音を開けませんでした", Toast.LENGTH_LONG).show();
-            return;
-        }
-        attachAma();
-    }
-
-    private void attachAma() {
-        if (ama.getParent() != null) ((ViewGroup) ama.getParent()).removeView(ama);
-        amaHolder.addView(ama, new FrameLayout.LayoutParams(FILL, FILL));
-    }
-
-    private void dropAma() {
-        if (ama == null) return;
-        if (ama.getParent() != null) ((ViewGroup) ama.getParent()).removeView(ama);
-        ama.destroy();
-        ama = null;
-    }
-
     @Override
     protected void onDestroy() {
         unregisterReceiver(probe);
-        dropAma();
-        dropMusic();
         super.onDestroy();
     }
 

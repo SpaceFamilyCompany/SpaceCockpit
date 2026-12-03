@@ -15,7 +15,6 @@ JAR="$(one "$ROOT"/tools/platform/*/android.jar)"
 KEY="$ROOT/keys/debug.keystore"
 OUT="$APP/build"
 
-[ -f "$APP/assets/amanone/index.html" ] || echo "注意: 天ノ音が入っていないので、その画面は表示できません" >&2
 rm -rf "$OUT"
 mkdir -p "$OUT/classes" "$OUT/dex" "$ROOT/keys"
 
