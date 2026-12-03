@@ -103,7 +103,7 @@ class CameraHud extends View {
                 target(c, t, age, t.unseen(now), w, h);
             }
             // 印があるときだけ動かす。枠が縮む短い間だけ、細かく描き直す。
-            if (!tracks.isEmpty()) postInvalidateDelayed(33);
+            if (!tracks.isEmpty()) postInvalidateDelayed(50);
         }
         // 下のほうはハンドルで隠れるので、数字は上に置く。
         counter(c, w / 2 - 80 * d, m + 22 * d, aiOn ? people : -1, Detection.PERSON);
