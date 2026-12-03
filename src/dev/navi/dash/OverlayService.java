@@ -82,7 +82,6 @@ public class OverlayService extends Service implements LocationListener, Runnabl
 
     private OwnLayout root;
     private final FrameLayout[] pages = new FrameLayout[4];
-    private final TextView[] tabs = new TextView[4];
     private TextView clock, day, speed, sky, musicNote;
     private WebView ama, music;
     private boolean musicPlaying;
@@ -167,7 +166,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         running.applyVisibility();
     }
 
-    private LinearLayout clockRow, tabBar;
+    private LinearLayout clockRow;
+    private XmbBar xmb;
 
     /** CarPlay版と単体版で、左の画面の大きさと時計の並べ方を変える。 */
     private void applyLayout() {
@@ -177,12 +177,6 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         lp.height = solo ? SOLO_HEIGHT : HEIGHT;
         // 単体版では、土台の背景をそのまま見せて、境目をなくす。
         root.setBackground(solo ? null : skin.background());
-        // 下のほうはハンドルで隠れるので、単体版ではボタンを上に置く。
-        root.removeView(tabBar);
-        root.addView(tabBar, solo ? 0 : -1);
-        // 左上には、ナビ本体の丸いボタンがあるので空ける。
-        tabBar.setPadding(dp(solo ? 62 : 6), dp(solo ? 8 : 0), dp(6), dp(2));
-        for (TextView t : tabs) t.setTextSize(solo ? 14 : 16);
         clockRow.setOrientation(solo ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         // CarPlay版の左下は狭いので、方位は単体版だけに出す。
         compass.setVisibility(solo ? View.VISIBLE : View.GONE);
@@ -767,42 +761,38 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             @Override public void onClick(View v) { dropMusic(); openMusic(); }
         });
         pages[MUSIC].addView(musicNote, new FrameLayout.LayoutParams(FILL, FILL));
-        root.addView(stage, new LinearLayout.LayoutParams(FILL, 0, 1f));
-
-        LinearLayout bar = tabBar = new LinearLayout(this);
-        bar.setPadding(dp(6), 0, dp(6), dp(2));
-        String[] names = {"時計", "HUD", "天ノ音", "音楽"};
-        for (int i = 0; i < names.length; i++) {
+        // スペースダッシュボード（026）と同じメニュー。下のアイコンの列を左右、項目を上下で選ぶ。
+        FrameLayout body = new FrameLayout(this);
+        body.addView(stage, new FrameLayout.LayoutParams(FILL, FILL));
+        xmb = new XmbBar(this, skin);
+        String[][] pagesInfo = {{"◷", "時計"}, {"◈", "HUD"}, {"♫", "天ノ音"}, {"♪", "音楽"}};
+        for (int i = 0; i < pagesInfo.length; i++) {
             final int index = i;
-            tabs[i] = tab(names[i], new View.OnClickListener() {
-                @Override public void onClick(View v) { show(index); }
+            xmb.add(pagesInfo[i][0], pagesInfo[i][1], new XmbBar.Category() {
+                @Override public void onSelect() { show(index); }
             });
-            bar.addView(tabs[i], new LinearLayout.LayoutParams(0, dp(40), 1f));
         }
-        cameraButton = tab("カメラへ", new View.OnClickListener() {
+        XmbBar.Category stay = new XmbBar.Category() { @Override public void onSelect() { } };
+        TextView[] cam = xmb.add("◉", "カメラ", stay, "カメラへ", "全画面にする");
+        cameraButton = cam[0];
+        cameraButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleCamera(); }
         });
-        recordButton = tab("● 録画", new View.OnClickListener() {
+        cam[1].setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { toggleFull(); }
+        });
+        recordButton = xmb.add("●", "録画", stay, "● 録画")[0];
+        recordButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { setRecord(!recordOn); }
         });
-        for (TextView v : new TextView[] {cameraButton, recordButton}) {
-            v.setTextColor(skin.text);
-            v.setTextSize(15);
-            v.setBackground(skin.card(dp(12)));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(76), dp(40));
-            lp.setMarginStart(dp(4));
-            bar.addView(v, lp);
-        }
-        TextView gear = tab("⚙", new View.OnClickListener() {
+        xmb.add("⚙", "設定", stay, "設定を開く ›")[0].setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 startActivity(new Intent(OverlayService.this, SettingsActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             }
         });
-        gear.setTextSize(20);
-        gear.setContentDescription("設定");
-        bar.addView(gear, new LinearLayout.LayoutParams(dp(42), dp(40)));
-        TextView close = tab("✕", new View.OnClickListener() {
+        // 間違って押さないように、選んでから項目を押したときだけ終わる。
+        xmb.add("✕", "終了", stay, "しまう・終わる")[0].setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (state.solo()) {
                     SoloActivity.close();
@@ -813,9 +803,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 applyVisibility();
             }
         });
-        close.setContentDescription("CarPlay版では丸いボタンにしまう。単体版では録画も止めて終わる");
-        bar.addView(close, new LinearLayout.LayoutParams(dp(42), dp(40)));
-        root.addView(bar);
+        body.addView(xmb, new FrameLayout.LayoutParams(FILL, FILL));
+        root.addView(body, new LinearLayout.LayoutParams(FILL, 0, 1f));
         show(CLOCK);
     }
 
@@ -851,8 +840,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         for (int i = 0; i < pages.length; i++) {
             // 見えないページは横に外す。隠すと、天ノ音の鳴らし方が変わるため。
             pages[i].setTranslationX(i == index ? 0 : WIDTH * 2);
-            tabs[i].setTextColor(i == index ? skin.accent : skin.sub);
         }
+        if (xmb != null && xmb.at() != index) xmb.mark(index);
         handler.removeCallbacks(closeIdleMusic);
         if (index == AMA) openAma();
         if (index == MUSIC) openMusic();

@@ -58,6 +58,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private boolean cabinMain, small = true;
     private float downX, downY;
     private final TomFollow tom = new TomFollow();
+    private boolean settled;
     private final Matrix cabinBase = new Matrix();
     private TomMark mark;
     private Bitmap catInput, still;
@@ -336,6 +337,10 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private void follow(long now) {
         if (!dual) return;
         tom.move(now);
+        // 追っていないときは、毎コマ描き直さない（描画の負荷で熱くなるため）。
+        boolean still = tom.cat() == null && Math.abs(tom.zoom() - 1) < 0.002f;
+        if (still && settled) return;
+        settled = still;
         float vw = cabin.getWidth(), vh = cabin.getHeight();
         Matrix m = new Matrix(cabinBase);
         m.postScale(tom.zoom(), tom.zoom());
@@ -498,7 +503,10 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         }
         // 上をそろえて、文字のある下の部分を枠の外に出す。
         m.postTranslate(0, (shownH * scale - vh) / 2);
-        if (target == cabin) cabinBase.set(m);
+        if (target == cabin) {
+            cabinBase.set(m);
+            settled = false;
+        }
         target.setTransform(m);
     }
 

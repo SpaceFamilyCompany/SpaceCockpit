@@ -1,0 +1,353 @@
+package dev.navi.dash;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.animation.PathInterpolator;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * スペースダッシュボード（026）と同じ考え方のメニュー。下にアイコンの列を置き、左右で種類、
+ * 上下で種類の中の項目を選ぶ。列は指に付いてきて、離すと近い種類に、ばねのように止まる。
+ * 8秒さわらなければ下へしまい、下の取っ手か下の端をさわると戻る。
+ */
+class XmbBar extends FrameLayout {
+    interface Category {
+        /** 選んだとき。ページを切り替えるなど。 */
+        void onSelect();
+    }
+
+    static final long IDLE_MS = 8000;
+    private static final int BAR_H = 76, CAT_W = (int) XmbMath.STEP;
+    private final float d;
+    private final Skin skin;
+    private final LinearLayout rail, subs;
+    private final FrameLayout bar;
+    private final TextView peek;
+    private final List<TextView> icons = new ArrayList<>(), names = new ArrayList<>();
+    private final List<Category> actions = new ArrayList<>();
+    private final List<List<TextView>> items = new ArrayList<>();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final PathInterpolator spring = new PathInterpolator(.22f, 1f, .36f, 1f);
+    private int at, sub;
+    private float startX, startY, offset;
+    private boolean dragging, hidden;
+    private long lastTouch = SystemClock.uptimeMillis();
+    private final float[] sampleX = new float[5];
+    private final long[] sampleT = new long[5];
+    private int samples;
+    private ValueAnimator moving;
+
+    private final Runnable idle = new Runnable() {
+        @Override public void run() {
+            if (!hidden && !dragging && SystemClock.uptimeMillis() - lastTouch >= IDLE_MS) sleep();
+            handler.postDelayed(this, 1000);
+        }
+    };
+
+    XmbBar(Context context, Skin skin) {
+        super(context);
+        this.skin = skin;
+        d = getResources().getDisplayMetrics().density;
+        subs = new LinearLayout(context);
+        subs.setOrientation(LinearLayout.VERTICAL);
+        subs.setGravity(Gravity.END);
+        // 項目も、選んだ種類の上（右下）に出す。
+        LayoutParams sp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        sp.bottomMargin = dp(BAR_H + 10);
+        sp.rightMargin = dp(CAT_W + 16);
+        addView(subs, sp);
+        bar = new FrameLayout(context);
+        GradientDrawable glass = new GradientDrawable();
+        glass.setColor((skin.top & 0x00FFFFFF) | 0xCC000000);
+        glass.setStroke(dp(1), (skin.text & 0x00FFFFFF) | 0x40000000);
+        glass.setCornerRadius(dp(26));
+        bar.setBackground(glass);
+        bar.setClipChildren(true);
+        rail = new LinearLayout(context);
+        bar.addView(rail, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(BAR_H)));
+        LayoutParams bp = new LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_H), Gravity.BOTTOM);
+        bp.setMargins(dp(8), 0, dp(8), dp(6));
+        addView(bar, bp);
+        peek = new TextView(context);
+        peek.setText("︿");
+        peek.setTextSize(20);
+        peek.setTextColor(skin.sub);
+        peek.setGravity(Gravity.CENTER);
+        peek.setVisibility(GONE);
+        peek.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { wake(); }
+        });
+        addView(peek, new LayoutParams(dp(64), dp(36), Gravity.BOTTOM | Gravity.END));
+        // 下に重ねるだけで、上のページへのタッチは邪魔しない。
+        setClipChildren(false);
+    }
+
+    /** 種類を足す。項目は、押すと動くもの。 */
+    TextView[] add(String icon, String name, Category select, String... subNames) {
+        LinearLayout cell = new LinearLayout(getContext());
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER);
+        TextView i = new TextView(getContext());
+        i.setText(icon);
+        i.setTextSize(22);
+        i.setGravity(Gravity.CENTER);
+        TextView n = new TextView(getContext());
+        n.setText(name);
+        n.setTextSize(11);
+        n.setGravity(Gravity.CENTER);
+        n.setSingleLine();
+        cell.addView(i);
+        cell.addView(n);
+        final int index = icons.size();
+        cell.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { select(index); }
+        });
+        rail.addView(cell, new LinearLayout.LayoutParams(dp(CAT_W), dp(BAR_H)));
+        // 列は枠より長いので、幅を決めておく（決めないと、枠の幅で切れる）。
+        rail.getLayoutParams().width = dp(CAT_W) * rail.getChildCount();
+        rail.requestLayout();
+        icons.add(i);
+        names.add(n);
+        actions.add(select);
+        List<TextView> list = new ArrayList<>();
+        for (String s : subNames) {
+            TextView t = new TextView(getContext());
+            t.setText(s);
+            t.setTextSize(15);
+            t.setMinHeight(dp(44));
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            t.setPadding(dp(12), 0, dp(12), 0);
+            list.add(t);
+        }
+        items.add(list);
+        return list.toArray(new TextView[0]);
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        handler.removeCallbacks(idle);
+        handler.postDelayed(idle, 1000);
+        bar.post(new Runnable() { @Override public void run() { place(0); paint(); } });
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        handler.removeCallbacks(idle);
+        super.onDetachedFromWindow();
+    }
+
+    int at() { return at; }
+
+    /** 外からページを変えたときに、印だけ合わせる。 */
+    void mark(int index) {
+        at = Math.max(0, Math.min(icons.size() - 1, index));
+        sub = 0;
+        glide();
+        paint();
+    }
+
+    void select(int index) {
+        poke();
+        mark(index);
+        actions.get(at).onSelect();
+    }
+
+    private void paint() {
+        for (int k = 0; k < icons.size(); k++) {
+            boolean on = k == at;
+            icons.get(k).setTextColor(on ? skin.accent : skin.sub);
+            icons.get(k).animate().scaleX(on ? 1.45f : 1f).scaleY(on ? 1.45f : 1f)
+                    .setDuration(450).setInterpolator(spring).start();
+            names.get(k).setTextColor(on ? skin.text : skin.sub);
+            names.get(k).setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            View cell = (View) icons.get(k).getParent();
+            if (on) {
+                GradientDrawable pill = new GradientDrawable();
+                pill.setColor((skin.text & 0x00FFFFFF) | 0x26000000);
+                pill.setStroke(dp(1), (skin.text & 0x00FFFFFF) | 0x50000000);
+                pill.setCornerRadius(dp(22));
+                cell.setBackground(pill);
+            } else {
+                cell.setBackground(null);
+            }
+        }
+        subs.removeAllViews();
+        List<TextView> list = items.get(at);
+        for (int k = 0; k < list.size(); k++) {
+            TextView t = list.get(k);
+            boolean on = k == sub;
+            GradientDrawable edge = new GradientDrawable();
+            edge.setColor(on ? (skin.top & 0x00FFFFFF) | 0xB3000000 : 0x66000000);
+            edge.setStroke(dp(on ? 2 : 1), on ? skin.accent : skin.sub);
+            edge.setCornerRadius(dp(10));
+            t.setBackground(edge);
+            t.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            if (t.getCurrentTextColor() == skin.sub || t.getCurrentTextColor() == skin.text) {
+                t.setTextColor(on ? skin.text : skin.sub);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(4);
+            if (t.getParent() != null) ((LinearLayout) t.getParent()).removeView(t);
+            subs.addView(t, lp);
+        }
+        subs.setVisibility(hidden || list.isEmpty() ? GONE : VISIBLE);
+    }
+
+    /** 運転席（右）から押しやすいように、選んだ種類が右から2番目に来る位置。 */
+    private float target() {
+        return bar.getWidth() - dp(CAT_W) * (at + 2) - dp(8);
+    }
+
+    private void place(float drag) {
+        offset = drag;
+        rail.setTranslationX(target() + drag);
+    }
+
+    private void glide() {
+        if (moving != null) moving.cancel();
+        moving = ValueAnimator.ofFloat(rail.getTranslationX(), target());
+        moving.setDuration(550);
+        moving.setInterpolator(spring);
+        moving.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override public void onAnimationUpdate(ValueAnimator a) {
+                rail.setTranslationX((Float) a.getAnimatedValue());
+            }
+        });
+        moving.start();
+        offset = 0;
+    }
+
+    private void step(int delta) {
+        List<TextView> list = items.get(at);
+        if (list.isEmpty()) return;
+        sub = Math.max(0, Math.min(list.size() - 1, sub + delta));
+        paint();
+    }
+
+    void poke() {
+        lastTouch = SystemClock.uptimeMillis();
+        if (hidden) wake();
+    }
+
+    private void sleep() {
+        hidden = true;
+        bar.animate().translationY(dp(BAR_H + 30)).alpha(0f).setDuration(400)
+                .setInterpolator(spring).start();
+        subs.setVisibility(GONE);
+        peek.setVisibility(VISIBLE);
+    }
+
+    void wake() {
+        lastTouch = SystemClock.uptimeMillis();
+        if (!hidden) return;
+        hidden = false;
+        bar.animate().translationY(0).alpha(1f).setDuration(400).setInterpolator(spring).start();
+        peek.setVisibility(GONE);
+        paint();
+    }
+
+    /** バーと項目の上だけで受ける。上のページへのタッチは、そのまま下へ通す。 */
+    private boolean mine(MotionEvent e) {
+        float y = e.getY();
+        if (hidden) return y > getHeight() - dp(50);
+        if (y > bar.getTop() - dp(4)) return true;
+        return subs.getVisibility() == VISIBLE && y > subs.getTop() && e.getX() > subs.getLeft();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN && !mine(e)) return false;
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                startX = e.getX();
+                startY = e.getY();
+                dragging = false;
+                samples = 0;
+                record(e);
+                poke();
+                return false;
+            case MotionEvent.ACTION_MOVE:
+                float dx = e.getX() - startX, dy = e.getY() - startY;
+                // 列の上で横に動かしたら、指に付いてくる。項目の上の縦の動きは、項目を送る。
+                if (Math.abs(dx) > 6 * d && Math.abs(dx) > Math.abs(dy) && e.getY() > bar.getTop()) {
+                    dragging = true;
+                    if (moving != null) moving.cancel();
+                    return true;
+                }
+                return Math.abs(dy) > 12 * d && Math.abs(dy) > Math.abs(dx);
+            default:
+                return false;
+        }
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        float dx = e.getX() - startX, dy = e.getY() - startY;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                startX = e.getX();
+                startY = e.getY();
+                if (hidden) wake();
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                record(e);
+                if (!dragging && Math.abs(dx) > 6 * d && Math.abs(dx) > Math.abs(dy)) dragging = true;
+                if (dragging) place(XmbMath.rubber(at, icons.size(), dx / d) * d);
+                return true;
+            case MotionEvent.ACTION_UP:
+                poke();
+                if (dragging) {
+                    dragging = false;
+                    int n = XmbMath.steps(at, icons.size(), dx / d, speed());
+                    select(at + n);
+                } else {
+                    int s = XmbMath.swipe(dx / d, dy / d);
+                    if (s == 1 || s == -1) select(at + s);
+                    else if (s != 0) step(s > 0 ? 1 : -1);
+                }
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                if (dragging) {
+                    dragging = false;
+                    glide();
+                }
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    private void record(MotionEvent e) {
+        if (samples == sampleX.length) {
+            System.arraycopy(sampleX, 1, sampleX, 0, samples - 1);
+            System.arraycopy(sampleT, 1, sampleT, 0, samples - 1);
+            samples--;
+        }
+        sampleX[samples] = e.getX();
+        sampleT[samples++] = e.getEventTime();
+    }
+
+    /** 離す直前の速さ（dp/ms）。 */
+    private float speed() {
+        if (samples < 2 || sampleT[samples - 1] <= sampleT[0]) return 0;
+        return (sampleX[samples - 1] - sampleX[0]) / d / (sampleT[samples - 1] - sampleT[0]);
+    }
+
+    private int dp(float v) { return Math.round(v * d); }
+}
