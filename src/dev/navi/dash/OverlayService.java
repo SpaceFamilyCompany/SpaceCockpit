@@ -163,6 +163,9 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private final OwnLayout.Listener touches = new OwnLayout.Listener() {
         @Override public void onOwnDown(long downTime) { ownDown = downTime; }
 
+        // 左でもカメラの上でも、下の端に触れたらメニューの列を出す（所長の希望、2026-12-03）。
+        @Override public void onBottomDown() { if (xmb != null) xmb.wake(); }
+
         @Override public void onOutside(final long downTime) {
             // 自分の別の画面に触れたときも届くので、少し待って見分ける。
             // 分からないときは、CarPlay に触れたとみなして小さくする。
