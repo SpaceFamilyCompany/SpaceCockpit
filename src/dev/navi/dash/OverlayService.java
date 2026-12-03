@@ -72,7 +72,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private static boolean soloShown;
     private static OverlayService running;
     private static final long MENU_MS = 5000, OWN_CHECK_MS = 80;
-    private static final int CLOCK = 0, HUD = 1, AMA = 2, MUSIC = 3;
+    private static final int CLOCK = 0, HUD = 1, AMA = 2, MUSIC = 3, STATION = 4;
     private static final int FILL = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final long STALE_MS = 5000, MUSIC_IDLE_MS = 60000;
     private static final String CHANNEL = "overlay";
@@ -91,7 +91,9 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private Skin skin;
 
     private OwnLayout root;
-    private final FrameLayout[] pages = new FrameLayout[4];
+    private final FrameLayout[] pages = new FrameLayout[5];
+    /** スペファミニュース（放送局）。一度開いたら、ほかのページに移っても、聞き続けられるように残す。 */
+    private android.webkit.WebView station;
     private TextView clock, day, speed, sky, musicNote;
     private WebView ama, music;
     private boolean musicPlaying;
@@ -379,6 +381,10 @@ public class OverlayService extends Service implements LocationListener, Runnabl
 
     @Override
     public void onDestroy() {
+        if (station != null) {
+            station.destroy();
+            station = null;
+        }
         if (running == this) running = null;
         prefs.unregisterOnSharedPreferenceChangeListener(settings);
         Health.event("OVERLAY stop");
@@ -824,7 +830,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         FrameLayout body = new FrameLayout(this);
         body.addView(stage, new FrameLayout.LayoutParams(FILL, FILL));
         xmb = new XmbBar(this, skin);
-        String[][] pagesInfo = {{"◷", "時計"}, {"◈", "HUD"}, {"♫", "天ノ音"}, {"♪", "音楽"}};
+        String[][] pagesInfo = {{"◷", "時計"}, {"◈", "HUD"}, {"♫", "天ノ音"}, {"♪", "音楽"}, {"✦", "放送局"}};
         for (int i = 0; i < pagesInfo.length; i++) {
             final int index = i;
             xmb.add(pagesInfo[i][0], pagesInfo[i][1], new XmbBar.Category() {
@@ -913,6 +919,10 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         handler.removeCallbacks(closeIdleMusic);
         if (index == AMA) openAma();
         if (index == MUSIC) openMusic();
+        if (index == STATION && station == null) {
+            station = Station.create(this);
+            pages[STATION].addView(station, new FrameLayout.LayoutParams(FILL, FILL));
+        }
         else if (music != null) handler.postDelayed(closeIdleMusic, MUSIC_IDLE_MS);
         applyTyping();
         showWeather();
