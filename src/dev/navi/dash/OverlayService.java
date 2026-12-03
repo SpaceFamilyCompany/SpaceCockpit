@@ -98,6 +98,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private boolean cabinRecording;
     private static final String CABIN_MAIN = "cabinMain", CABIN_SMALL = "cabinSmall",
             CABIN_FLIP = "cabinFlip";
+    /** 設定の画面で選ぶ。メニューは 0=右・1=左、0=下・1=上。車内の向きは 0=自動・1=そのまま・2=上下逆。 */
+    static final String MENU_SIDE = "menuSide", MENU_EDGE = "menuEdge", CABIN_ORIENT = "cabinOrient";
     private final Runnable retryCabin = new Runnable() {
         @Override public void run() { refreshCabin(); }
     };
@@ -211,6 +213,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 camera.setExposure(p.getInt(key, Exposure.DEFAULT));
                 cabin.setExposure(p.getInt(key, Exposure.DEFAULT));
             }
+            if (MENU_SIDE.equals(key) || MENU_EDGE.equals(key)) placeMenu();
+            if (CABIN_ORIENT.equals(key)) applyOrient();
             if (CameraHud.KEY.equals(key)) {
                 Health.event("HUD mode=" + CameraHud.mode(p));
                 if (pane != null) pane.setHud(CameraHud.mode(p));
@@ -575,6 +579,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         });
         pane.setState(null, "カメラを開いています…");
         pane.setCabinFlip(prefs.getBoolean(CABIN_FLIP, false));
+        if (prefs.getInt(CABIN_ORIENT, 0) != 0) pane.stopUpright();
         paneWindow = new OwnLayout(this, touches);
         paneWindow.addView(pane, new LinearLayout.LayoutParams(FILL, FILL));
         int[] r = state.solo() ? SOLO_CAMERA : new int[] {MAP_X, MAP_Y, MAP_W, MAP_H};
@@ -632,6 +637,24 @@ public class OverlayService extends Service implements LocationListener, Runnabl
 
     private void refreshCamera() {
         camera.update(0, pane != null ? texture : null, recordOn);
+        refreshCabin();
+    }
+
+    private void placeMenu() {
+        if (xmb != null) xmb.setPlace(prefs.getInt(MENU_SIDE, 0) == 0, prefs.getInt(MENU_EDGE, 0) == 1);
+    }
+
+    /** 設定の「車内カメラの向き」を反映する。自動は、次にカメラを開いたときに調べる。 */
+    private void applyOrient() {
+        int mode = prefs.getInt(CABIN_ORIENT, 0);
+        Health.event("cabin orient " + mode);
+        if (mode == 0) return;
+        boolean on = mode == 2;
+        prefs.edit().putBoolean(CABIN_FLIP, on).apply();
+        if (pane != null) {
+            pane.stopUpright();
+            pane.setCabinFlip(on);
+        }
         refreshCabin();
     }
 
@@ -788,17 +811,11 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         cam[1].setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleFull(); }
         });
-        // 取り付けの向きは覚えておき、次から自動で直す。
+        // 手で反転したら、設定の「車内カメラの向き」も、その向きに合わせる（自動ではなくなる）。
         cam[2].setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean on = !prefs.getBoolean(CABIN_FLIP, false);
-                prefs.edit().putBoolean(CABIN_FLIP, on).apply();
-                Health.event("cabin flip " + on);
-                if (pane != null) {
-                    pane.stopUpright();
-                    pane.setCabinFlip(on);
-                }
-                refreshCabin();
+                prefs.edit().putInt(CABIN_ORIENT, on ? 2 : 1).apply();
             }
         });
         recordButton = xmb.add("●", "録画", stay, "● 録画")[0];
@@ -824,6 +841,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             }
         });
         body.addView(xmb, new FrameLayout.LayoutParams(FILL, FILL));
+        placeMenu();
         root.addView(body, new LinearLayout.LayoutParams(FILL, 0, 1f));
         show(CLOCK);
     }

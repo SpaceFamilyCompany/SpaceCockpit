@@ -42,6 +42,8 @@ class XmbBar extends FrameLayout {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final PathInterpolator spring = new PathInterpolator(.22f, 1f, .36f, 1f);
     private int at, sub;
+    /** 列を置く場所。右寄せか左寄せか、下か上か。設定で選ぶ。 */
+    private boolean right = true, top;
     private float startX, startY, offset;
     private boolean dragging, hidden;
     private long lastTouch = SystemClock.uptimeMillis();
@@ -63,7 +65,6 @@ class XmbBar extends FrameLayout {
         d = getResources().getDisplayMetrics().density;
         subs = new LinearLayout(context);
         subs.setOrientation(LinearLayout.VERTICAL);
-        subs.setGravity(Gravity.END);
         // 項目も、選んだ種類の上（右下）に出す。
         LayoutParams sp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.END);
@@ -144,6 +145,32 @@ class XmbBar extends FrameLayout {
         bar.post(new Runnable() { @Override public void run() { place(0); paint(); } });
     }
 
+    /** 列と項目と取っ手を、選んだ場所に置き直す。 */
+    void setPlace(boolean right, boolean top) {
+        this.right = right;
+        this.top = top;
+        int side = right ? Gravity.END : Gravity.START, edge = top ? Gravity.TOP : Gravity.BOTTOM;
+        LayoutParams sp = (LayoutParams) subs.getLayoutParams();
+        sp.gravity = edge | side;
+        sp.setMargins(right ? 0 : dp(CAT_W + 16), top ? dp(BAR_H + 16) : 0,
+                right ? dp(CAT_W + 16) : 0, top ? 0 : dp(BAR_H + 10));
+        subs.setGravity(side);
+        subs.setLayoutParams(sp);
+        LayoutParams bp = (LayoutParams) bar.getLayoutParams();
+        bp.gravity = edge;
+        // 上に置くときは、左上のナビ本体の丸いボタンを避ける。
+        bp.setMargins(top ? dp(62) : dp(8), top ? dp(6) : 0, dp(8), top ? 0 : dp(6));
+        bar.setLayoutParams(bp);
+        LayoutParams pp = (LayoutParams) peek.getLayoutParams();
+        pp.gravity = edge | side;
+        peek.setLayoutParams(pp);
+        peek.setText(top ? "﹀" : "︿");
+        if (hidden) bar.setTranslationY(hiddenY());
+        bar.post(new Runnable() { @Override public void run() { place(0); paint(); } });
+    }
+
+    private float hiddenY() { return (top ? -1 : 1) * dp(BAR_H + 30); }
+
     @Override protected void onDetachedFromWindow() {
         handler.removeCallbacks(idle);
         super.onDetachedFromWindow();
@@ -207,9 +234,9 @@ class XmbBar extends FrameLayout {
         subs.setVisibility(hidden || list.isEmpty() ? GONE : VISIBLE);
     }
 
-    /** 運転席（右）から押しやすいように、選んだ種類が右から2番目に来る位置。 */
+    /** 右寄せでは、選んだ種類が右から2番目に来る（運転席から押しやすい）。左寄せでは左から2番目。 */
     private float target() {
-        return bar.getWidth() - dp(CAT_W) * (at + 2) - dp(8);
+        return right ? bar.getWidth() - dp(CAT_W) * (at + 2) - dp(8) : dp(CAT_W) * (1 - at) + dp(8);
     }
 
     private void place(float drag) {
@@ -245,7 +272,7 @@ class XmbBar extends FrameLayout {
 
     private void sleep() {
         hidden = true;
-        bar.animate().translationY(dp(BAR_H + 30)).alpha(0f).setDuration(400)
+        bar.animate().translationY(hiddenY()).alpha(0f).setDuration(400)
                 .setInterpolator(spring).start();
         subs.setVisibility(GONE);
         peek.setVisibility(VISIBLE);
@@ -263,9 +290,14 @@ class XmbBar extends FrameLayout {
     /** バーと項目の上だけで受ける。上のページへのタッチは、そのまま下へ通す。 */
     private boolean mine(MotionEvent e) {
         float y = e.getY();
-        if (hidden) return y > getHeight() - dp(50);
-        if (y > bar.getTop() - dp(4)) return true;
-        return subs.getVisibility() == VISIBLE && y > subs.getTop() && e.getX() > subs.getLeft();
+        if (hidden) return top ? y < dp(50) : y > getHeight() - dp(50);
+        if (onBar(y)) return true;
+        return subs.getVisibility() == VISIBLE && y > subs.getTop() && y < subs.getBottom()
+                && e.getX() > subs.getLeft() && e.getX() < subs.getRight();
+    }
+
+    private boolean onBar(float y) {
+        return y > bar.getTop() - dp(4) && y < bar.getBottom() + dp(4);
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
@@ -286,7 +318,7 @@ class XmbBar extends FrameLayout {
             case MotionEvent.ACTION_MOVE:
                 float dx = e.getX() - startX, dy = e.getY() - startY;
                 // 列の上で横に動かしたら、指に付いてくる。項目の上の縦の動きは、項目を送る。
-                if (Math.abs(dx) > 6 * d && Math.abs(dx) > Math.abs(dy) && e.getY() > bar.getTop()) {
+                if (Math.abs(dx) > 6 * d && Math.abs(dx) > Math.abs(dy) && onBar(e.getY())) {
                     dragging = true;
                     if (moving != null) moving.cancel();
                     return true;

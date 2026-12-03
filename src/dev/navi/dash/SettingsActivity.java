@@ -56,6 +56,15 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams below = new LinearLayout.LayoutParams(FILL, WRAP);
         below.topMargin = dp(12);
         right.addView(hudCard(), below);
+        LinearLayout.LayoutParams below2 = new LinearLayout.LayoutParams(FILL, WRAP);
+        below2.topMargin = dp(12);
+        LinearLayout place = box("メニューと車内カメラ");
+        place.addView(choice("メニューの横の位置", OverlayService.MENU_SIDE, new String[] {"右", "左"}));
+        place.addView(choice("メニューの縦の位置", OverlayService.MENU_EDGE, new String[] {"下", "上"}));
+        place.addView(choice("車内カメラの向き", OverlayService.CABIN_ORIENT,
+                new String[] {"自動", "そのまま", "上下逆"}));
+        place.addView(label("「自動」は、開いてから約20秒で、AIが向きを決めます", 15, skin.sub));
+        right.addView(place, below2);
         row.addView(right, card());
         page.addView(row);
 
@@ -146,6 +155,36 @@ public class SettingsActivity extends Activity {
             row.addView(levels[i]);
         }
         v.addView(row);
+        return v;
+    }
+
+    /** 数字で覚える設定を、ボタンの列で選ぶ。 */
+    private View choice(String title, final String key, String[] names) {
+        LinearLayout v = column();
+        v.addView(label(title, 15, skin.sub));
+        LinearLayout row = new LinearLayout(this);
+        final TextView[] all = new TextView[names.length];
+        final Runnable show = new Runnable() {
+            @Override public void run() {
+                int now = prefs.getInt(key, 0);
+                for (int i = 0; i < all.length; i++) {
+                    all[i].setTextColor(i == now ? skin.accent : skin.sub);
+                    all[i].setSelected(i == now);
+                }
+            }
+        };
+        for (int i = 0; i < names.length; i++) {
+            final int value = i;
+            all[i] = button(names[i], new Runnable() {
+                @Override public void run() {
+                    prefs.edit().putInt(key, value).apply();
+                    show.run();
+                }
+            });
+            row.addView(all[i]);
+        }
+        v.addView(row);
+        show.run();
         return v;
     }
 
