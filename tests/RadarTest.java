@@ -15,6 +15,10 @@ public class RadarTest {
         check("足元が地平線近くなら、いちばん遠い", Radar.range(0.45f) == 1 && Radar.range(0.2f) == 1);
         check("下にあるほど近い", Radar.range(0.9f) < Radar.range(0.7f));
         check("LockOnは、回りながら合い、合ったら止まる", LockOn.spin(0) == 45 && LockOn.spin(LockOn.MS) == 0 && LockOn.spin(LockOn.MS * 3) == 0);
+        check("真ん前のすぐ近くは赤", Radar.zone(0, 0.1f) == Radar.DANGER);
+        check("少し先の正面は黄", Radar.zone(5, 0.4f) == Radar.CAUTION);
+        check("近くても横は赤にしない", Radar.zone(20, 0.1f) == Radar.CAUTION && Radar.zone(40, 0.1f) == Radar.CLEAR);
+        check("遠くは何もなし", Radar.zone(0, 0.8f) == Radar.CLEAR);
         System.out.println(n + "項目すべて合格");
     }
 }

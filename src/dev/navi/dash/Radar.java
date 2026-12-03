@@ -11,7 +11,22 @@ final class Radar {
     /** 足元がこの高さ（映像の上からの割合）より上なら、いちばん遠い所に置く。 */
     static final float FAR_BOTTOM = 0.45f;
 
+    /** 危険の段階。0=なし、1=注意（黄）、2=危険（赤）。 */
+    static final int CLEAR = 0, CAUTION = 1, DANGER = 2;
+    /** 赤の範囲：すぐ前（遠さ0.25まで、正面から左右15度まで）。 */
+    static final float DANGER_RANGE = 0.25f, DANGER_DEG = 15;
+    /** 黄の範囲：少し先（遠さ0.5まで、左右25度まで）。 */
+    static final float CAUTION_RANGE = 0.5f, CAUTION_DEG = 25;
+
     private Radar() { }
+
+    /** 向きと遠さから、危険の段階を決める。距離は目安なので、見た目の補助にとどめる。 */
+    static int zone(float angle, float range) {
+        float a = Math.abs(angle);
+        if (range <= DANGER_RANGE && a <= DANGER_DEG) return DANGER;
+        if (range <= CAUTION_RANGE && a <= CAUTION_DEG) return CAUTION;
+        return CLEAR;
+    }
 
     /** 向き。真ん中が0度、右がプラス。 */
     static float angle(float centerX) {
