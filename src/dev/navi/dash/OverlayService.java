@@ -615,6 +615,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 if (t != null && pane != null) refreshCabin();
             }
             @Override public void onTom(android.graphics.Bitmap still) { keepTom(still); }
+            @Override public void onGuard(android.graphics.Bitmap still) { keepGuard(still); }
             @Override public void onDoubleTap() { toggleFull(); }
             @Override public void onCabinFlip(boolean flip) {
                 prefs.edit().putBoolean(CABIN_FLIP, flip).apply();
@@ -736,6 +737,30 @@ public class OverlayService extends Service implements LocationListener, Runnabl
 
     private static final long STILL_MS = 10000;
     private long stillAt = -STILL_MS;
+
+    /** 見張りの場面を残す（files/guard）。前と車内の今の録画を移し、写真を1枚。合計1GBまで。 */
+    private void keepGuard(android.graphics.Bitmap still) {
+        final File base = getExternalFilesDir("guard");
+        if (base == null) return;
+        if (camera != null && camera.keep(base)) Health.event("GUARD front video kept");
+        if (cabin != null && cabin.keep(base)) Health.event("GUARD cabin video kept");
+        if (still == null) return;
+        final android.graphics.Bitmap copy = still.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+        final File out = new File(base, "guard-"
+                + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".jpg");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try (java.io.FileOutputStream s = new java.io.FileOutputStream(out)) {
+                    copy.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, s);
+                    TomShots.trim(base, TomShots.MAX_BYTES);
+                    Health.event("GUARD still saved");
+                } catch (java.io.IOException e) {
+                    Health.error("guard still", e);
+                }
+                copy.recycle();
+            }
+        }, "guard-still").start();
+    }
 
     /** トムくんの場面を残す。動画は今の1分を移し、写真は10秒に1枚まで。 */
     private void keepTom(android.graphics.Bitmap still) {

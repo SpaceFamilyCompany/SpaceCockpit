@@ -35,6 +35,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         void onDoubleTap();
         /** 車内のカメラが上下逆に付いていると分かった。向きを覚えて、録画も直す。 */
         void onCabinFlip(boolean flip);
+        /** 止まっているときに、車の近くに人が来た。still は、そのときの映像全体。 */
+        void onGuard(Bitmap still);
     }
 
     /** 映像の下に入る日時などの文字を、画面に出さないための割合。 */
@@ -383,6 +385,31 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     }
 
     /** 前の車や人に、急に近づいていないかを見る。 */
+    private final Guard guard = new Guard();
+    private final int[] gKinds = new int[32];
+    private final float[] gMeters = new float[32], gLanes = new float[32];
+
+    /** 止まっているときの見張り。近くに人が来たら、声で知らせて、映像を残す。 */
+    private void checkGuard() {
+        java.util.List<Tracker.Track> list = hud.tracker.confirmedNow();
+        int n = 0;
+        for (Tracker.Track t : list) {
+            if (n == gKinds.length) break;
+            gKinds[n] = t.kind;
+            gMeters[n] = Radar.meters(t.bottom);
+            gLanes[n] = Radar.lane((t.left + t.right) / 2, t.bottom);
+            n++;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (!guard.step(hud.stopped, gKinds, gMeters, gLanes, n, now)) return;
+        Health.event(String.format(java.util.Locale.US, "GUARD person m=%.1f", guard.lastMeters));
+        notifier().post(Notifier.SIGN, "guard", "車の近くに人がいます", now);
+        // 前の映像を1枚（1分に1回までなので、その都度作る）。
+        Bitmap front = video.isAvailable() ? video.getBitmap(960, 540) : null;
+        listener.onGuard(front);
+        if (front != null) front.recycle();
+    }
+
     private void checkApproach(long at) {
         if (!approachOn) return;
         java.util.List<Tracker.Track> list = hud.tracker.confirmedNow();
@@ -636,6 +663,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                     hud.tracker.update(found, at, region);
                     if (trace != null) trace.objects(System.currentTimeMillis(), hud.tracker.confirmedNow());
                     checkApproach(at);
+                    checkGuard();
                     hud.aiOn = live;
                     hud.invalidate();
                 }

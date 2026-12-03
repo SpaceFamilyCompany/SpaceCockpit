@@ -6,7 +6,7 @@ import java.util.Arrays;
 /** トムくんが映った動画と写真を、自動で消える録画とは別の場所に残す。このフォルダは合計1GBまで。 */
 class TomShots {
     static final long MAX_BYTES = 1L << 30;
-    private static final String NAME = "(drive-\\d{8}-\\d{6}-\\d{3}-in\\.mp4|tom-\\d{8}-\\d{6}\\.jpg)";
+    private static final String NAME = "(drive-\\d{8}-\\d{6}-\\d{3}(-in)?\\.mp4|(tom|guard)-\\d{8}-\\d{6}\\.jpg)";
 
     /** 書き途中の車内の録画を移す。同じ保存先の中なので、書き込みはそのまま続く。 */
     static boolean keep(File video, File dir) {
@@ -34,6 +34,6 @@ class TomShots {
     }
 
     private static String stamp(File f) {
-        return f.getName().replaceFirst("^(drive|tom)-", "");
+        return f.getName().replaceFirst("^(drive|tom|guard)-", "");
     }
 }
