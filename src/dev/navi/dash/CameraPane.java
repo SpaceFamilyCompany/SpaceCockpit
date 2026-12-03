@@ -265,6 +265,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                 if (p == hud.stats && !hud.showStats) continue;
                 // 今の見た目で使っていないレーダーには触れない。
                 if ((p == hud.radarPlace || p == hud.roundPlace) && p != hud.radarNow()) continue;
+                if (p == hud.counts && hud.skin == CameraHud.SKIN_GAME) continue;
+                if (p == hud.tomPlace && hud.skin != CameraHud.SKIN_GAME) continue;
                 if (p.hit(e.getX(), e.getY(), w, h, m, d)) { held = p; break; }
             }
             if (held == null) return false;

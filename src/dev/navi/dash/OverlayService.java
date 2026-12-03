@@ -112,7 +112,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     static final String MENU_SIDE = "menuSide", MENU_EDGE = "menuEdge", CABIN_ORIENT = "cabinOrient",
             MENU_HIDE = "menuKeep", LANE_WARN = "laneWarn",
             BLINK_MIC = "blinkMic", VOICE = "voice", APPROACH = "approachWarn",
-            BLINK_LAG = "blinkLag", BLINK_RELEARN = "blinkRelearn", SHOW_STATS = "showStats", LAYER = "layerAlpha", HUD_SKIN = "hudSkin";
+            BLINK_LAG = "blinkLag", BLINK_RELEARN = "blinkRelearn", SHOW_STATS = "showStats", LAYER = "layerAlpha", HUD_SKIN = "hudSkin",
+            BALL_X = "ballX", BALL_Y = "ballY";
     /** 全画面の濃さ：0=薄い（最初）、1=とても薄い、2=ふつう。 */
     static int layerAlpha(int choice) { return choice == 1 ? 60 : choice == 2 ? 255 : 110; }
     /** ウインカーの音を聞くマイク（試し）。 */
@@ -509,6 +510,46 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 }
                 if (menu.getVisibility() == View.VISIBLE) hideMenu();
                 else showMenu();
+            }
+        });
+        // 丸いボタンも、指で好きな場所へ動かせる（所長の希望、2026-12-03）。少し動かしたら、押したことにはしない。
+        final int saved = prefs.getInt(BALL_X, Integer.MIN_VALUE);
+        if (saved != Integer.MIN_VALUE) {
+            lp.x = saved;
+            lp.y = prefs.getInt(BALL_Y, lp.y);
+        }
+        ballText.setOnTouchListener(new View.OnTouchListener() {
+            private float downX, downY;
+            private int startX, startY;
+            private boolean moved;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                WindowManager.LayoutParams p = (WindowManager.LayoutParams) ball.getLayoutParams();
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = e.getRawX();
+                        downY = e.getRawY();
+                        startX = p.x;
+                        startY = p.y;
+                        moved = false;
+                        return false;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
+                        if (!moved && Math.hypot(dx, dy) < dp(10)) return false;
+                        moved = true;
+                        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                        p.x = Math.max(0, Math.min(dm.widthPixels - p.width, Math.round(startX + dx)));
+                        p.y = Math.max(0, Math.min(dm.heightPixels - p.height, Math.round(startY + dy)));
+                        windows.updateViewLayout(ball, p);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (!moved) return false;
+                        prefs.edit().putInt(BALL_X, p.x).putInt(BALL_Y, p.y).apply();
+                        v.setPressed(false);
+                        return true;
+                    default:
+                        return moved;
+                }
             }
         });
         windows.addView(ball, lp);
