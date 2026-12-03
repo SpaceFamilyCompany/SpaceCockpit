@@ -30,6 +30,19 @@ public class PanelStateTest {
         p.open();
         check("関係のない知らせでは変わらない", !p.status("OTHER") && p.mode() == PanelState.Mode.FULL);
 
+        p.startOpen();
+        check("アイコンを押すと左も開く", p.mode() == PanelState.Mode.FULL && !p.camera());
+        p.status("MAIN_PAGE_HIDDEN");
+        boolean gone = p.mode() == PanelState.Mode.HIDDEN;
+        p.status("MAIN_PAGE_SHOW"); p.status("CONNECTED");
+        check("CarPlayが開く間の知らせでは閉じない", gone && p.mode() == PanelState.Mode.FULL);
+        p.outside(); p.status("MAIN_PAGE_SHOW");
+        check("CarPlayに触れたら縮み、知らせでは開かない", p.mode() == PanelState.Mode.SMALL);
+        p.startOpen(); p.status("PHONE_CALL_ON"); p.status("PHONE_CALL_OFF"); p.status("MAIN_PAGE_SHOW");
+        check("通話の知らせの後は、自動で開かない", p.mode() == PanelState.Mode.SMALL);
+        p.startOpen(); p.endOpening(); p.status("MAIN_PAGE_SHOW");
+        check("時間が過ぎたら、知らせで縮む", p.mode() == PanelState.Mode.SMALL);
+
         p.start(); p.toggleCamera();
         check("左が小さいままカメラを出せる", p.camera() && p.mode() == PanelState.Mode.SMALL);
         p.open(); p.shrink();
@@ -53,6 +66,24 @@ public class PanelStateTest {
         check("丸ボタンとメニューが重ならない", ButtonSpot.MENU[2] <= ButtonSpot.BALL[0]);
         check("重なる場所は見つけられる", !ButtonSpot.clear(new int[] {1801, 432, 1879, 510})
                 && !ButtonSpot.clear(new int[] {1800, 600, 1900, 730}));
+
+        p.startSolo(true);
+        check("単体版は、左とカメラが最初から出る", p.mode() == PanelState.Mode.FULL && p.camera());
+        boolean keep = !p.status("DISCONNECT") && !p.status("MAIN_PAGE_HIDDEN") && !p.status("PHONE_CALL_ON");
+        p.outside(); p.shrink();
+        check("単体版は、CarPlayの知らせや外のタッチで変わらない", keep && p.mode() == PanelState.Mode.FULL && p.camera());
+        p.soloVisible(false);
+        check("単体版の画面を離れたら、全部隠れる", p.mode() == PanelState.Mode.HIDDEN && !p.camera());
+        p.soloVisible(true);
+        check("単体版に戻ると、カメラも戻る", p.mode() == PanelState.Mode.FULL && p.camera());
+        p.startSolo(false);
+        check("開く途中で離れたら、ほかの画面の上に出さない", p.mode() == PanelState.Mode.HIDDEN);
+        p.startOpen(); p.soloVisible(true);
+        check("CarPlay版に切り替えると、カメラは消えて左だけ出る", !p.solo() && !p.camera()
+                && p.mode() == PanelState.Mode.FULL);
+        p.soloVisible(false); p.outside();
+        check("CarPlay版では、今までどおり縮む", p.mode() == PanelState.Mode.SMALL);
+        p.start();
 
         String[] all = {"PHONE_CALL_ON", "PHONE_CALL_OFF", "MAIN_PAGE_HIDDEN", "MAIN_PAGE_SHOW",
                 "DISCONNECT", "CONNECTED", "OTHER"};

@@ -16,6 +16,9 @@ import android.hardware.camera2.params.StreamConfigurationMap;
 import android.hardware.display.DisplayManager;
 import android.media.MediaCodec;
 import android.os.Handler;
+import android.os.SystemClock;
+import android.util.Range;
+import android.util.Rational;
 import android.util.Size;
 import android.view.Display;
 import android.view.Surface;
@@ -47,17 +50,28 @@ class DriveCamera {
     private final Listener listener;
     private final CameraManager manager;
     private final RecordingStore store;
+    /** 車内カメラか。ファイル名に -in を付け、向きは前のカメラと同じに扱う。 */
+    private final boolean cabin;
+    private File writing;
+    /** 今の1本を、残す場所へ移したか。 */
+    private File kept;
 
     private CameraDevice camera;
     private CameraCaptureSession session;
     private SegmentRecorder recorder;
     private Surface previewSurface;
+    private CaptureRequest.Builder request;
+    private Range<Integer> evRange;
+    private Range<Integer>[] rates;
+    private float evStep;
+    private int exposure = Exposure.DEFAULT;
     private boolean recording;
     private Size size;
     /** 開き直すたびに増やし、前のカメラからの通知を無視する。 */
     private int generation;
 
-    DriveCamera(Context context, Handler handler, Listener listener) {
+    DriveCamera(Context context, Handler handler, boolean cabin, Listener listener) {
+        this.cabin = cabin;
         this.context = context;
         this.handler = handler;
         this.listener = listener;
@@ -72,6 +86,39 @@ class DriveCamera {
 
     /** 次に録画を始めるときの画質。 */
     void setQuality(QualityPolicy.Level level) { quality = level; }
+
+    /** 明るさを変える。録画は止めない。 */
+    void setExposure(int level) {
+        exposure = level;
+        if (session == null || request == null) return;
+        try {
+            applyExposure();
+            session.setRepeatingRequest(request.build(), null, handler);
+        } catch (CameraAccessException | RuntimeException e) {
+            Health.error("camera exposure", e);
+        }
+    }
+
+    /** FPS までで、いちばん速い設定。同じ速さなら、下がりにくいほう。指定しないと、この機種は20fpsになる。 */
+    private Range<Integer> fastest() {
+        Range<Integer> best = null;
+        if (rates != null) for (Range<Integer> r : rates) {
+            if (r.getUpper() > FPS) continue;
+            if (best == null || r.getUpper() > best.getUpper()
+                    || (r.getUpper().equals(best.getUpper()) && r.getLower() > best.getLower())) {
+                best = r;
+            }
+        }
+        return best;
+    }
+
+    private void applyExposure() {
+        int value = evRange == null ? 0
+                : Exposure.index(exposure, evRange.getLower(), evRange.getUpper(), evStep);
+        request.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, value);
+        Health.event("EXPOSURE level=" + exposure + " value=" + value + " range=" + evRange
+                + " step=" + evStep);
+    }
 
     /** 1つのファイルの大きさ（約1分）。 */
     private long segment() { return quality.bitrate / 8L * 60; }
@@ -95,8 +142,17 @@ class DriveCamera {
                 fail("カメラが見つかりません");
                 return;
             }
-            String id = ids[Math.floorMod(index, ids.length)];
+            // 車内カメラがないときに、前のカメラを代わりに開かない。
+            if (index >= ids.length) {
+                fail("カメラが見つかりません");
+                return;
+            }
+            String id = ids[index];
             CameraCharacteristics info = manager.getCameraCharacteristics(id);
+            evRange = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+            rates = info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+            Rational step = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
+            evStep = step == null ? 0 : step.floatValue();
             size = choose(info, false, 1280, 720);
             recordSize = record ? choose(info, true, quality.width, quality.height) : null;
             if (size == null || (record && recordSize == null)) {
@@ -129,6 +185,7 @@ class DriveCamera {
                 }
             }, handler);
         } catch (CameraAccessException | IOException | RuntimeException e) {
+            Health.error("camera open", e);
             fail("カメラを始められません");
         }
     }
@@ -155,12 +212,14 @@ class DriveCamera {
     private void prepareRecorder(CameraCharacteristics info, final int mine) throws IOException {
         // 始める前に、空きがあるかを確かめる。
         if (newFile(null) == null) throw new IOException("空き容量が足りません");
+        forget();
         Integer sensor = info.get(CameraCharacteristics.SENSOR_ORIENTATION);
         Integer facing = info.get(CameraCharacteristics.LENS_FACING);
         int screen = 90 * context.getSystemService(DisplayManager.class)
                 .getDisplay(Display.DEFAULT_DISPLAY).getRotation();
         int base = sensor == null ? 0 : sensor;
-        boolean front = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
+        // この機種の2台目は「前面」と名乗るが、つないだ外部カメラなので向きは1台目と同じにする。
+        boolean front = !cabin && facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
         final long need = segment() * 2;
         recorder = new SegmentRecorder(recordSize.getWidth(), recordSize.getHeight(),
                 quality.bitrate, FPS,
@@ -178,20 +237,41 @@ class DriveCamera {
                 });
     }
 
+    /** 今書いている車内の録画を、自動で消えない場所へ移す。 */
+    synchronized boolean keep(File dir) {
+        if (!recording || writing == null || writing.equals(kept)) return false;
+        if (!TomShots.keep(writing, dir)) return false;
+        kept = writing;
+        return true;
+    }
+
     private File newFile(File current) { return newFile(current, segment() * 2); }
 
     private File newFile(File current, long need) {
         if (!store.ready()) return null;
         SimpleDateFormat stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US);
-        File file = store.file(stamp.format(new Date()));
+        File file = store.file(stamp.format(new Date()) + (cabin ? "-in" : ""));
         // 書き終えたばかりの1本は残す。
-        return store.makeRoom(need, file.getParentFile().getUsableSpace(), current) ? file : null;
+        if (!store.makeRoom(need, file.getParentFile().getUsableSpace(), current)) return null;
+        forget();
+        writing = file;
+        RecordingStore.WRITING.add(file);
+        return file;
+    }
+
+    private void forget() {
+        if (writing != null) RecordingStore.WRITING.remove(writing);
+        writing = null;
     }
 
     private void startSession(final List<Surface> targets, final boolean record, final int mine) {
         try {
-            final CaptureRequest.Builder request = camera.createCaptureRequest(
+            request = camera.createCaptureRequest(
                     record ? CameraDevice.TEMPLATE_RECORD : CameraDevice.TEMPLATE_PREVIEW);
+            applyExposure();
+            Range<Integer> rate = fastest();
+            if (rate != null) request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, rate);
+            Health.event("FPS target=" + rate);
             List<OutputConfiguration> outputs = new ArrayList<>();
             for (Surface s : targets) {
                 request.addTarget(s);
@@ -208,6 +288,7 @@ class DriveCamera {
                         recording = record;
                         listener.onState(recording, "");
                     } catch (CameraAccessException | RuntimeException e) {
+                        Health.error("camera request", e);
                         fail("カメラを始められません");
                     }
                 }
@@ -216,6 +297,7 @@ class DriveCamera {
                 }
             }));
         } catch (CameraAccessException | RuntimeException e) {
+            Health.error("camera session", e);
             fail("カメラを始められません");
         }
     }
@@ -226,12 +308,18 @@ class DriveCamera {
     }
 
     void close() {
+        long begin = SystemClock.elapsedRealtime();
         generation++;
         recording = false;
+        request = null;
         // 録画用の映像の出口がなくなる前に、カメラを止める。
         if (session != null) { session.close(); session = null; }
         if (camera != null) { camera.close(); camera = null; }
         if (recorder != null) { recorder.stop(); recorder = null; }
+        forget();
         if (previewSurface != null) { previewSurface.release(); previewSurface = null; }
+        // 画面のスレッドで待つので、長くかかったときは残す。
+        long took = SystemClock.elapsedRealtime() - begin;
+        if (took >= 300) Health.event("SLOW camera close ms=" + took);
     }
 }

@@ -44,8 +44,8 @@ import java.util.Locale;
 
 /** ダッシュボードOS。Androidは書き換えず、普通のアプリとして動く。 */
 public class MainActivity extends Activity implements LocationListener, Runnable {
-    private static final String ZLINK = "com.zjinnova.zlink";
-    private static final String ZLINK_MAIN = "com.zjinnova.android.zlink.features.main.MainActivity";
+    static final String ZLINK = "com.zjinnova.zlink";
+    static final String ZLINK_MAIN = "com.zjinnova.android.zlink.features.main.MainActivity";
     private static final int COLUMNS = 4;
     private static final int AMA_PAGE = 3;
     private static final int MUSIC_PAGE = 4;

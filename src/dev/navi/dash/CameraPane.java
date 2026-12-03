@@ -8,9 +8,12 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.SurfaceTexture;
+import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.util.Size;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
@@ -23,7 +26,13 @@ import java.util.List;
 class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListener {
     interface Listener {
         void onSurface(SurfaceTexture texture);
-        void onHudMode(int mode);
+        void onCabinSurface(SurfaceTexture texture);
+        /** 大きく映すカメラや、小窓を変えた。 */
+        void onView(boolean cabinMain, boolean small);
+        /** トムくんがはっきり映り続けた。still は、そのときの映像全体。 */
+        void onTom(Bitmap still);
+        /** ダブルタップで、全画面と元の大きさを切り替える。 */
+        void onDoubleTap();
     }
 
     /** 映像の下に入る日時などの文字を、画面に出さないための割合。 */
@@ -35,14 +44,40 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private Size size;
     private final CameraHud hud;
 
+    // ---- 車内カメラ ----
+
+    private static final int SMALL_W = 384, SMALL_H = 216, EDGE = 16, SWIPE = 80;
+    /** 2台を使うのは単体版だけ。 */
+    private final boolean dual;
+    private TextureView cabin;
+    private TextView cabinNote, label;
+    private View border;
+    private Size cabinSize;
+    private String cabinMessage = "";
+    private long cabinFrame = -1;
+    private boolean cabinMain, small = true;
+    private float downX, downY;
+    private final TomFollow tom = new TomFollow();
+    private final Matrix cabinBase = new Matrix();
+    private TomMark mark;
+    private Bitmap catInput, still;
+
     /** これより長く新しい映像が届かなければ、止まったと知らせる。 */
     private static final long FROZEN_MS = 1500;
     private long lastFrame = -1, windowStart;
+    /** HUDの数字は、読みやすいように2秒に1回だけ変える。 */
+    private static final long STATS_MS = 2000;
+    private long statsAt;
+    private int frames;
     private String message = "";
 
-    CameraPane(Context context, int hudMode, Listener listener) {
+    CameraPane(Context context, int hudMode, boolean dual, boolean cabinFirst, boolean smallFirst,
+            Listener listener) {
         super(context);
         this.listener = listener;
+        this.dual = dual;
+        cabinMain = dual && cabinFirst;
+        small = smallFirst;
         setBackgroundColor(Color.BLACK);
         setClickable(true);
         video = new TextureView(context);
@@ -51,19 +86,156 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         hud = new CameraHud(context);
         hud.mode = hudMode;
         addView(hud);
-        // 映像を押すたびに、フル → シンプル → オフ と切り替える。
-        setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) {
-                hud.mode = (hud.mode + 1) % 3;
-                CameraPane.this.listener.onHudMode(hud.mode);
-                hud.invalidate();
-            }
-        });
         note = new TextView(context);
         note.setTextColor(Color.WHITE);
         note.setTextSize(18);
         note.setGravity(Gravity.CENTER);
         addView(note);
+        if (dual) addCabin(context);
+    }
+
+    private void addCabin(Context context) {
+        cabin = new TextureView(context);
+        cabin.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override public void onSurfaceTextureAvailable(SurfaceTexture t, int w, int h) {
+                listener.onCabinSurface(t);
+            }
+            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) {
+                fit(cabin, cabinSize);
+            }
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture t) {
+                listener.onCabinSurface(null);
+                return true;
+            }
+            @Override public void onSurfaceTextureUpdated(SurfaceTexture t) {
+                cabinFrame = SystemClock.elapsedRealtime();
+                // 映像が届くたびに少しずつ動かす。
+                follow(cabinFrame);
+            }
+        });
+        addView(cabin);
+        cabinNote = new TextView(context);
+        cabinNote.setTextColor(Color.WHITE);
+        cabinNote.setTextSize(14);
+        cabinNote.setGravity(Gravity.CENTER);
+        addView(cabinNote);
+        mark = new TomMark(context);
+        addView(mark);
+        catInput = Bitmap.createBitmap(Detection.INPUT, Detection.INPUT, Bitmap.Config.ARGB_8888);
+        border = new View(context);
+        GradientDrawable line = new GradientDrawable();
+        line.setStroke(2, 0xCCFFFFFF);
+        border.setBackground(line);
+        addView(border);
+        label = new TextView(context);
+        label.setTextColor(Color.WHITE);
+        label.setTextSize(12);
+        label.setBackgroundColor(0x99000000);
+        label.setPadding(8, 2, 8, 2);
+        addView(label);
+        arrange();
+    }
+
+    /** 大きい映像と小窓を入れ替える。カメラは開き直さないので、録画は途切れない。 */
+    private void arrange() {
+        View big = cabinMain ? cabin : video, little = cabinMain ? video : cabin;
+        place(big, false);
+        place(little, true);
+        place(cabinNote, !cabinMain);
+        place(mark, !cabinMain);
+        place(border, true);
+        bringChildToFront(little);
+        if (!cabinMain) {
+            bringChildToFront(hud);
+            bringChildToFront(note);
+            bringChildToFront(little);
+        }
+        bringChildToFront(mark);
+        bringChildToFront(cabinNote);
+        bringChildToFront(border);
+        bringChildToFront(label);
+        // 隠すときも映像の出口は残し、録画を開き直さない。
+        big.setAlpha(1f);
+        little.setAlpha(small ? 1f : 0f);
+        border.setVisibility(small ? VISIBLE : GONE);
+        label.setVisibility(small ? VISIBLE : GONE);
+        label.setText(cabinMain ? "前" : "車内");
+        LayoutParams l = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.RIGHT);
+        l.setMargins(0, 0, EDGE, EDGE);
+        label.setLayoutParams(l);
+        hud.setVisibility(cabinMain ? GONE : VISIBLE);
+        mark.setVisibility(cabinMain || small ? VISIBLE : GONE);
+        note.setVisibility(!cabinMain && note.length() > 0 ? VISIBLE : GONE);
+        cabinNote.setVisibility(cabinNote.length() > 0 && (cabinMain || small) ? VISIBLE : GONE);
+    }
+
+    private void place(View v, boolean little) {
+        LayoutParams p = little
+                ? new LayoutParams(SMALL_W, SMALL_H, Gravity.BOTTOM | Gravity.RIGHT)
+                : new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
+        if (little) p.setMargins(0, 0, EDGE, EDGE);
+        v.setLayoutParams(p);
+    }
+
+    /** 左右のスワイプで前と車内を切り替え、上下のスワイプで小窓を出し入れする。小窓を押しても切り替わる。 */
+    private final GestureDetector taps = new GestureDetector(getContext(),
+            new GestureDetector.SimpleOnGestureListener() {
+        @Override public boolean onDown(MotionEvent e) { return true; }
+        @Override public boolean onDoubleTap(MotionEvent e) {
+            listener.onDoubleTap();
+            return true;
+        }
+        /** 2回目を待ってから、小窓を押したときだけ入れ替える。 */
+        @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+            if (dual && small && e.getX() > getWidth() - SMALL_W - EDGE
+                    && e.getY() > getHeight() - SMALL_H - EDGE) {
+                cabinMain = !cabinMain;
+                hud.tracker.clear();
+                arrange();
+                listener.onView(cabinMain, small);
+            }
+            return true;
+        }
+    });
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        taps.onTouchEvent(e);
+        if (!dual) return true;
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            downX = e.getX();
+            downY = e.getY();
+        } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+            float dx = e.getX() - downX, dy = e.getY() - downY;
+            if (Math.abs(dx) > SWIPE && Math.abs(dx) > Math.abs(dy)) cabinMain = !cabinMain;
+            else if (Math.abs(dy) > SWIPE) small = dy < 0;
+            else return true;
+            hud.tracker.clear();
+            arrange();
+            listener.onView(cabinMain, small);
+        }
+        return true;
+    }
+
+    void setCabinState(Size size, String message) {
+        if (!dual) return;
+        cabinSize = size;
+        cabinMessage = message;
+        cabinFrame = -1;
+        cabinNote.setText(message.isEmpty() ? "" : "車内: " + message);
+        arrange();
+        fit(cabin, size);
+    }
+
+    String viewState() {
+        return !dual ? "road" : (cabinMain ? "cabin" : "road") + (small ? "+small" : "")
+                + " cabinFrameAgo=" + (cabinFrame < 0 ? -1 : SystemClock.elapsedRealtime() - cabinFrame);
+    }
+
+    /** 設定の画面で選んだ表示に変える。映像を押しても変わらない（間違って消さないため）。 */
+    void setHud(int mode) {
+        hud.mode = mode;
+        hud.invalidate();
     }
 
     void setState(Size size, String message) {
@@ -71,23 +243,35 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         this.message = message;
         lastFrame = -1;
         windowStart = SystemClock.elapsedRealtime();
+        statsAt = windowStart;
+        frames = 0;
+        hud.fps = -1;
         showNote(message);
         fit();
     }
 
     private void showNote(String text) {
         if (!text.contentEquals(note.getText())) note.setText(text);
-        note.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+        note.setVisibility(text.isEmpty() || cabinMain ? View.GONE : View.VISIBLE);
     }
 
     /** 1秒に2回呼ぶ。止まった映像を、今の映像だと思わせない。 */
     // ---- AI ----
 
-    private static final long AI_POLL_MS = 50, AI_STALE_MS = 1500;
-    private final Bitmap raw = Bitmap.createBitmap(360, 360, Bitmap.Config.ARGB_8888);
-    private final Bitmap upright = Bitmap.createBitmap(
+    private static final long AI_POLL_MS = 50, AI_STALE_MS = Tracker.LOST_MS;
+    private static final int RAW_W = 720, RAW_H = 1280;
+    /** 向きを直す前の映像。画面の部品の中では、縦長で届く。 */
+    private final Bitmap raw = Bitmap.createBitmap(RAW_W, RAW_H, Bitmap.Config.ARGB_8888);
+    private final Bitmap objects = Bitmap.createBitmap(
             Detection.INPUT, Detection.INPUT, Bitmap.Config.ARGB_8888);
-    private final Canvas canvas = new Canvas(upright);
+    private final Canvas canvas = new Canvas(objects);
+    private final Bitmap signals = Bitmap.createBitmap(
+            SignalDecoder.INPUT, SignalDecoder.INPUT, Bitmap.Config.ARGB_8888);
+    private final Canvas signalCanvas = new Canvas(signals);
+    private final SignalLog signalLog = new SignalLog();
+    private boolean rightNext;
+    /** 画面の中での、映像全体の大きさ。上はそろい、左右と下は枠からはみ出すことがある。 */
+    private float frameW, frameH;
     private final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Matrix toInput = new Matrix();
     private Detector detector;
@@ -97,22 +281,95 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private final Runnable look = new Runnable() {
         @Override public void run() {
             if (detector == null) return;
-            if (detector.ready() && pace.due(SystemClock.elapsedRealtime()) && live && video.isAvailable() && lastFrame >= 0) {
+            if (detector.ready() && pace.due(SystemClock.elapsedRealtime())) {
                 long at = SystemClock.elapsedRealtime();
-                video.getBitmap(raw);
-                // 画面に出ている形と同じ向き・同じ範囲にしてから、AIに渡す。
-                // こうすると、見つけた位置をそのまま画面に重ねられる。
-                float vw = video.getWidth(), vh = video.getHeight();
-                toInput.setScale(vw / raw.getWidth(), vh / raw.getHeight());
-                toInput.postConcat(video.getTransform(null));
-                toInput.postScale(Detection.INPUT / vw, Detection.INPUT / vh);
-                canvas.drawColor(Color.BLACK);
-                canvas.drawBitmap(raw, toInput, smooth);
-                detector.submit(upright, at);
+                boolean road = live && video.isAvailable() && lastFrame >= 0 && !cabinMain;
+                boolean inside = dual && cabin.isAvailable() && cabinFrame >= 0
+                        && at - cabinFrame < FROZEN_MS;
+                // 運転の補助を優先し、猫は車内を大きく映すときだけ探す。前のAIの回数は減らさない。
+                if (inside && cabinMain) {
+                    drawCat();
+                    detector.submitCat(catInput, at);
+                } else if (road) {
+                    video.getBitmap(raw);
+                    if (pace.signalTurn() && frameW > 0) {
+                    drawSignals();
+                    detector.submitSignals(signals, at);
+                } else {
+                    // 左と右を交互に調べる。新しいものを確かめるときだけ、同じ側をもう1回調べる。
+                    if (!hud.tracker.again()) rightNext = !rightNext;
+                    Region region = rightNext ? Region.RIGHT : Region.LEFT;
+                    drawObjects(region);
+                    detector.submitObjects(objects, at, region);
+                    }
+                }
             }
             postDelayed(this, AI_POLL_MS);
         }
     };
+
+    /** 拡大する前の車内の映像全体（枠に合わせて切れた部分は除く）を、320×320にする。 */
+    private void drawCat() {
+        cabin.getBitmap(raw);
+        float vw = cabin.getWidth(), vh = cabin.getHeight();
+        toInput.setScale(vw / RAW_W, vh / RAW_H);
+        toInput.postConcat(cabinBase);
+        toInput.postScale(Detection.INPUT / vw, Detection.INPUT / vh);
+        Canvas c = new Canvas(catInput);
+        c.drawColor(Color.BLACK);
+        c.drawBitmap(raw, toInput, smooth);
+    }
+
+    /** 残す場面の写真。drawCat で取り込んだ映像を、16:9で描く。 */
+    private Bitmap still() {
+        if (still == null) still = Bitmap.createBitmap(960, 540, Bitmap.Config.ARGB_8888);
+        float vw = cabin.getWidth(), vh = cabin.getHeight();
+        Matrix m = new Matrix();
+        m.setScale(vw / RAW_W, vh / RAW_H);
+        m.postConcat(cabinBase);
+        m.postScale(960 / vw, 540 / vh);
+        new Canvas(still).drawBitmap(raw, m, smooth);
+        return still;
+    }
+
+    /** 追っている位置と拡大を、車内の映像と枠に反映する。 */
+    private void follow(long now) {
+        if (!dual) return;
+        tom.move(now);
+        float vw = cabin.getWidth(), vh = cabin.getHeight();
+        Matrix m = new Matrix(cabinBase);
+        m.postScale(tom.zoom(), tom.zoom());
+        m.postTranslate(tom.shiftX(vw), tom.shiftY(vh));
+        cabin.setTransform(m);
+        cabin.invalidate();
+        mark.set(tom.cat(), tom.zoom(), tom.shiftX(mark.getWidth()), tom.shiftY(mark.getHeight()));
+    }
+
+    /** 画面に出ている形と同じ向きにして、調べる範囲だけを切り出す。遠くの人のため、先に縮めない。 */
+    private void drawObjects(Region region) {
+        float vw = video.getWidth(), vh = video.getHeight();
+        toInput.setScale(vw / RAW_W, vh / RAW_H);
+        toInput.postConcat(video.getTransform(null));
+        toInput.postTranslate(-region.left * vw, -region.top * vh);
+        toInput.postScale(Detection.INPUT / (region.width() * vw),
+                Detection.INPUT / (region.height() * vh));
+        canvas.drawColor(Color.BLACK);
+        canvas.drawBitmap(raw, toInput, smooth);
+    }
+
+    /** Macで確かめたときと同じ、映像全体の中央（幅も高さも3分の2、上端から）を使う。余白は114の灰色。 */
+    private void drawSignals() {
+        float k = SignalDecoder.INPUT / (frameW * 2 / 3);
+        toInput.setScale((float) video.getWidth() / RAW_W, (float) video.getHeight() / RAW_H);
+        toInput.postConcat(video.getTransform(null));
+        toInput.postTranslate(-((video.getWidth() - frameW) / 2 + frameW / 6), 0);
+        toInput.postScale(k, k);
+        signalCanvas.drawColor(0xFF727272);
+        signalCanvas.save();
+        signalCanvas.clipRect(0, 0, SignalDecoder.INPUT, frameH * 2 / 3 * k);
+        signalCanvas.drawBitmap(raw, toInput, smooth);
+        signalCanvas.restore();
+    }
 
     /** 熱やメモリが厳しいときは false にする。録画を優先して、AIを止める。 */
     void allowAi(boolean allowed) {
@@ -120,15 +377,31 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         if (aiAllowed && detector == null) {
             pace = new AiPace();
             detector = new Detector(getContext(), new Detector.Listener() {
-                @Override public void onResult(List<Detection> found, long at) {
+                @Override public void onResult(List<Detection> found, long at, Region region) {
                     if (!pace.finished(at, SystemClock.elapsedRealtime())) {
                         onFailed();
                         return;
                     }
                     aiAt = at;
-                    hud.tracker.update(found, at);
+                    lastFound = found.size();
+                    hud.tracker.update(found, at, region);
                     hud.aiOn = live;
                     hud.invalidate();
+                }
+                @Override public void onSignals(List<SignalDecoder.Signal> found, long at) {
+                    // 画面には出さず、正しいかを後で確かめるために、種類と数だけをログに残す。
+                    long now = SystemClock.elapsedRealtime();
+                    pace.rest(at, now);
+                    String line = signalLog.next(found, now);
+                    if (line != null) Health.event("SIGNAL " + line + " ms=" + (now - at));
+                }
+                @Override public void onCat(Detection cat, long at) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (!pace.finished(at, now)) {
+                        onFailed();
+                        return;
+                    }
+                    if (tom.found(cat, now)) listener.onTom(still());
                 }
                 @Override public void onFailed() {
                     aiFailed = true;
@@ -141,8 +414,12 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         }
     }
 
+    /** 直前の1回でAIが見つけた数。枠が出ないときに、AIと追跡のどちらかを後で調べる。 */
+    private int lastFound = -1;
+
     String aiState() {
-        return (aiFailed ? "stopped" : detector == null ? "off" : "on") + " aiMs=" + pace.lastMs();
+        return (aiFailed ? "stopped" : detector == null ? "off" : "on") + " aiMs=" + pace.lastMs()
+                + " found=" + lastFound + " shown=" + hud.tracker.visible(SystemClock.elapsedRealtime()).size();
     }
 
     /** AIを止めて、使っていたメモリを返す。 */
@@ -154,16 +431,33 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         hud.aiOn = false;
         hud.tracker.clear();
         hud.invalidate();
+        tom.clear();
     }
 
-    void tick(float kmh, boolean recording) {
+    void tick(float kmh, boolean recording, int freeMb) {
         long now = SystemClock.elapsedRealtime();
+        if (now - statsAt >= STATS_MS) {
+            hud.fps = Math.round(frames * 1000f / (now - statsAt));
+            frames = 0;
+            statsAt = now;
+            hud.freeMb = freeMb;
+            hud.vitals = Health.vitals();
+            pace.temperature(hud.vitals.temp);
+        }
         boolean frozen = now - (lastFrame < 0 ? windowStart : lastFrame) > FROZEN_MS;
         if (message.isEmpty()) {
-            video.setAlpha(frozen ? 0f : 1f);
+            video.setAlpha(frozen || (cabinMain && !small) ? 0f : 1f);
             showNote(frozen ? "映像が止まっています" : "");
         }
-        live = message.isEmpty() && !frozen;
+        if (dual && cabinMessage.isEmpty()) {
+            boolean stopped = cabinFrame >= 0 && now - cabinFrame > FROZEN_MS;
+            cabin.setAlpha(stopped || (!cabinMain && !small) ? 0f : 1f);
+            cabinNote.setText(stopped ? "車内の映像が止まっています" : "");
+            cabinNote.setVisibility(stopped && (cabinMain || small) ? VISIBLE : GONE);
+        }
+        live = message.isEmpty() && !frozen && !cabinMain;
+        follow(now);
+        if (!live) hud.fps = -1;
         if (!live || aiAt < 0 || now - aiAt > AI_STALE_MS) {
             hud.aiOn = false;
             hud.tracker.clear();
@@ -175,7 +469,12 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
 
     /** 下の文字を除いた映像が、枠いっぱいに広がるように合わせる。はみ出す部分は切れる。 */
     private void fit() {
-        float vw = video.getWidth(), vh = video.getHeight();
+        fit(video, size);
+    }
+
+    private void fit(TextureView target, Size size) {
+        if (target == null) return;
+        float vw = target.getWidth(), vh = target.getHeight();
         if (size == null || vw == 0 || vh == 0 || getDisplay() == null) return;
         float pw = size.getWidth(), ph = size.getHeight(), cx = vw / 2, cy = vh / 2;
         int rotation = getDisplay().getRotation();
@@ -193,9 +492,14 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         float shownW = side ? pw : ph, shownH = side ? ph : pw;
         float scale = Math.max(vw / shownW, vh / (shownH * KEEP));
         m.postScale(scale, scale, cx, cy);
+        if (target == video) {
+            frameW = shownW * scale;
+            frameH = shownH * scale;
+        }
         // 上をそろえて、文字のある下の部分を枠の外に出す。
         m.postTranslate(0, (shownH * scale - vh) / 2);
-        video.setTransform(m);
+        if (target == cabin) cabinBase.set(m);
+        target.setTransform(m);
     }
 
     @Override public void onSurfaceTextureAvailable(SurfaceTexture t, int w, int h) {
@@ -210,6 +514,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     }
 
     @Override public void onSurfaceTextureUpdated(SurfaceTexture t) {
+        frames++;
         lastFrame = SystemClock.elapsedRealtime();
     }
 }

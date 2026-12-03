@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.navi.cockpit" android:versionCode="2" android:versionName="1.1">
+    <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="31" />
+    <!-- アイコンだけのアプリ。権限は使わず、本体の入り口を開いて、すぐに終わる。 -->
+    <queries><package android:name="dev.navi.dash" /></queries>
+    <application android:label="CarPlay版" android:icon="@mipmap/carplay" android:allowBackup="false"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar">
+        <activity android:name="dev.navi.cockpit.OpenActivity" android:exported="true"
+            android:excludeFromRecents="true" android:noHistory="true">
+            <meta-data android:name="target" android:value="dev.navi.dash.SideActivity" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

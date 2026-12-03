@@ -31,7 +31,8 @@ import javax.net.ssl.HttpsURLConnection;
 
 /**
  * スペースミュージックを表示する。Tailscale につながっているときだけ使える。
- * 開けるのは LocalConfig に書いた接続先だけで、サーバーの内容を変える通信（削除・変更・追加）はしない。
+ * 開けるのは LocalConfig に書いた接続先だけで、サーバーの内容を変える通信は、URLを追加するものだけ（所長の希望）。
+ * 削除や、名前の変更などはできない。
  */
 class Music {
     interface Listener {
@@ -151,13 +152,16 @@ class Music {
         return "https".equals(u.getScheme()) && HOST.equals(u.getHost()) && u.getPort() == PORT;
     }
 
-    /** 読み込みだけを許可する。 */
+    /** 読み込みと、URLの追加（POST /api/tracks）だけを許可する。 */
     private static boolean allowed(WebResourceRequest r) {
         String scheme = r.getUrl().getScheme();
         if ("data".equals(scheme) || "blob".equals(scheme)) return true;
         if ("/sw.js".equals(r.getUrl().getPath())) return false;
         String method = r.getMethod();
-        return ours(r.getUrl()) && ("GET".equals(method) || "HEAD".equals(method));
+        if (!ours(r.getUrl())) return false;
+        if ("GET".equals(method) || "HEAD".equals(method)) return true;
+        return "POST".equals(method) && "/api/tracks".equals(r.getUrl().getEncodedPath())
+                && r.getUrl().getEncodedQuery() == null;
     }
 
     /** 最初の画面を取りに行き、ナビ用の処理を元の処理より先に入れる。 */
