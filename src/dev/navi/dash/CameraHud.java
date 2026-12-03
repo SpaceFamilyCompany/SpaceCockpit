@@ -64,6 +64,8 @@ class CameraHud extends View {
     boolean showRec = true;
     /** 本体の様子（FPS・CPU・温度・空きメモリ）。ふだんは出さない（設定で出せる）。 */
     boolean showStats;
+    /** 道に重ねる表示（全画面）の濃さ（0〜255）。所長「もっと薄く」（2026-12-03）。 */
+    int layerAlpha = 110;
 
     /** 部品の中に描くため、左上へ動かして大きさを合わせる。戻すときは restoreToCount。 */
     private int enter(Canvas c, WidgetPlace p, float w, float h, float m) {
@@ -145,8 +147,10 @@ class CameraHud extends View {
             }
             // 全画面のときは、道の上に範囲を重ねる。小さいレーダーは、どちらでも出す。
             if (radarFull) {
+                int layer = c.saveLayerAlpha(0, 0, w, h, layerAlpha);
                 laneMemory(c, w, h);
                 roadLayer(c, tracks, w, h);
+                c.restoreToCount(layer);
             }
             int save = enter(c, radarPlace, w, h, m);
             radar(c, tracks, 0, 0, 1);

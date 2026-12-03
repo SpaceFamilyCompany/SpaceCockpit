@@ -360,6 +360,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     void setApproachWarn(boolean on) { approachOn = on; }
     void setVoice(boolean on) { notifier().voiceOn = on; }
     void setShowStats(boolean on) { hud.showStats = on; hud.invalidate(); }
+    void setLayerAlpha(int a) { hud.layerAlpha = a; hud.invalidate(); }
 
     private Notifier notifier() {
         if (notifier != null) return notifier;
