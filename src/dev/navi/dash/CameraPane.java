@@ -225,17 +225,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private boolean heldMoved, heldScaling;
     private float heldLastX, heldLastY;
     private long heldDownAt;
-    private final android.view.ScaleGestureDetector widgetZoom = new android.view.ScaleGestureDetector(getContext(),
-            new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        @Override public boolean onScale(android.view.ScaleGestureDetector g) {
-            if (held == null) return false;
-            heldScaling = true;
-            heldMoved = true;
-            held.zoom(g.getScaleFactor());
-            hud.invalidate();
-            return true;
-        }
-    });
+    /** 2本指の間の長さと、真ん中（前の動き）。 */
+    private float pinchDist, pinchX, pinchY;
 
     private android.content.SharedPreferences prefs() {
         return getContext().getSharedPreferences("dash", Context.MODE_PRIVATE);
@@ -260,6 +251,10 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
      * 浮かぶ部品の上：1本指で動かす、2本指で大きさを変える。動かさずに長押しすると、
      * レーダーは道に範囲を重ねるかを切り替え、ほかの部品は最初の場所と大きさに戻る。
      */
+    private static float spread(MotionEvent e) {
+        return (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1));
+    }
+
     private boolean widgetTouch(MotionEvent e) {
         int act = e.getActionMasked();
         float w = hud.getWidth(), h = hud.getHeight(), m = hud.margin(), d = hud.density();
@@ -279,7 +274,43 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             return true;
         }
         if (held == null) return false;
-        widgetZoom.onTouchEvent(e);
+        if (act == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2) {
+            // 2本目の指は、部品の外に置いてもよい（小さい部品でもつまめるように）。
+            heldScaling = true;
+            heldMoved = true;
+            pinchDist = spread(e);
+            pinchX = (e.getX(0) + e.getX(1)) / 2;
+            pinchY = (e.getY(0) + e.getY(1)) / 2;
+            return true;
+        }
+        if (act == MotionEvent.ACTION_MOVE && e.getPointerCount() >= 2 && heldScaling) {
+            // 指の真ん中を基準に大きさを変え、2本指のまま動かせば部品も一緒に動く。
+            float dist = spread(e), fx = (e.getX(0) + e.getX(1)) / 2, fy = (e.getY(0) + e.getY(1)) / 2;
+            if (pinchDist > 24 * d && dist > 24 * d) {
+                float f = dist / pinchDist;
+                if (Math.abs(f - 1) > 0.004f) {
+                    held.zoomAt(f, fx, fy, w, h, m, d);
+                    pinchDist = dist;
+                }
+            } else {
+                pinchDist = dist;
+            }
+            held.move(fx - pinchX, fy - pinchY, w, h, m, d);
+            pinchX = fx;
+            pinchY = fy;
+            hud.invalidate();
+            return true;
+        }
+        if (act == MotionEvent.ACTION_POINTER_UP) {
+            // 1本だけ残ったら、その指で続けて動かせるようにする（離した瞬間に跳ばないように）。
+            int keep = e.getActionIndex() == 0 ? 1 : 0;
+            if (e.getPointerCount() == 2) {
+                heldScaling = false;
+                heldLastX = e.getX(keep);
+                heldLastY = e.getY(keep);
+            }
+            return true;
+        }
         if (act == MotionEvent.ACTION_MOVE && e.getPointerCount() == 1 && !heldScaling) {
             float dx = e.getX() - heldLastX, dy = e.getY() - heldLastY;
             if (heldMoved || Math.hypot(dx, dy) > 8 * d) {
@@ -298,6 +329,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                     held.reset();
                 }
             }
+            if (heldMoved) held.settle(w, h, m, d);
             saveWidget(held);
             held = null;
             hud.invalidate();

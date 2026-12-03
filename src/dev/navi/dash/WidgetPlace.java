@@ -47,6 +47,44 @@ final class WidgetPlace {
 
     void zoom(float factor) { scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale * factor)); }
 
+    /**
+     * 2本指の真ん中（fx, fy）を動かさずに、大きさを変える。所長「ピンチが合っていない」（2026-12-03）。
+     * 前は左上を基準に大きくしていたので、部品が指から逃げていった。
+     */
+    void zoomAt(float factor, float fx, float fy, float w, float h, float m, float d) {
+        float l = ox(w, m, d), t = oy(h, m, d);
+        float before = scale;
+        zoom(factor);
+        float f = scale / before;
+        float nl = fx - (fx - l) * f, nt = fy - (fy - t) * f;
+        nl = Math.max(0, Math.min(w - width(d), nl));
+        nt = Math.max(0, Math.min(h - height(d), nt));
+        x = nl / w;
+        y = nt / h;
+    }
+
+    /** 指を離したときに整える：大きさが1に近ければ1に、横の真ん中や端に近ければそこに合わせる。 */
+    void settle(float w, float h, float m, float d) {
+        if (x < 0 && y < 0 && scale == 1) return;
+        float l = ox(w, m, d), t = oy(h, m, d);
+        float cx = l + width(d) / 2, cy = t + height(d) / 2;
+        if (Math.abs(scale - 1) < SNAP_SCALE) scale = 1;
+        l = cx - width(d) / 2;
+        t = cy - height(d) / 2;
+        float snap = SNAP_DP * d;
+        if (Math.abs(l + width(d) / 2 - w / 2) < snap) l = w / 2 - width(d) / 2;
+        else if (Math.abs(l - m) < snap) l = m;
+        else if (Math.abs(l + width(d) - (w - m)) < snap) l = w - m - width(d);
+        if (Math.abs(t - m) < snap) t = m;
+        else if (Math.abs(t + height(d) - (h - m)) < snap) t = h - m - height(d);
+        l = Math.max(0, Math.min(w - width(d), l));
+        t = Math.max(0, Math.min(h - height(d), t));
+        x = l / w;
+        y = t / h;
+    }
+
+    static final float SNAP_SCALE = 0.08f, SNAP_DP = 16;
+
     /** 最初の場所と大きさに戻す。 */
     void reset() {
         x = -1;
