@@ -260,6 +260,10 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
 
     void setLaneWarn(boolean on) { laneOn = on; }
 
+    /** ウインカーの音（試し）。鳴っている間と、その後3秒は、はみ出しの音を鳴らさない。 */
+    private BlinkerMic blinker;
+    void setBlinker(BlinkerMic b) { blinker = b; }
+
     /** 前のカメラの映像（raw）から、車線を調べる行を、幅480・高さ270の位置に直して取り出す。 */
     private void checkLane(long now) {
         if (!laneOn || frameW <= 0 || frameH <= 0) return;
@@ -282,6 +286,11 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         }
         int level = lane.step(laneRows);
         if (level == 0) return;
+        if (blinker != null && blinker.active(now)) {
+            Health.event("LANE level=" + level + " quiet (blinker)");
+            return;
+        }
+        Health.event("LANE level=" + level);
         if (beeper == null) beeper = new Beeper(new android.os.Handler(android.os.Looper.getMainLooper()));
         beeper.warn(level, now);
     }
