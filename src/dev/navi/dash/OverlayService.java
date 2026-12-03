@@ -114,7 +114,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     static final String MENU_SIDE = "menuSide", MENU_EDGE = "menuEdge", CABIN_ORIENT = "cabinOrient",
             MENU_HIDE = "menuKeep", LANE_WARN = "laneWarn",
             BLINK_MIC = "blinkMic", VOICE = "voice", APPROACH = "approachWarn",
-            BLINK_LAG = "blinkLag", BLINK_RELEARN = "blinkRelearn";
+            BLINK_LAG = "blinkLag", BLINK_RELEARN = "blinkRelearn", SHOW_STATS = "showStats";
     /** ウインカーの音を聞くマイク（試し）。 */
     private final BlinkerMic blinkerMic = new BlinkerMic();
     /** 前のカメラで見つけたものの記録。録画に枠とレーダーを重ねるため。 */
@@ -251,6 +251,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             if (CABIN_ORIENT.equals(key)) applyOrient();
             if (LANE_WARN.equals(key) && pane != null) pane.setLaneWarn(p.getInt(key, 0) == 0);
             if (VOICE.equals(key) && pane != null) pane.setVoice(p.getInt(key, 0) == 0);
+            if (SHOW_STATS.equals(key) && pane != null) pane.setShowStats(p.getInt(key, 0) == 1);
             if (APPROACH.equals(key) && pane != null) pane.setApproachWarn(p.getInt(key, 0) == 0);
             if (BLINK_RELEARN.equals(key)) blinkerMic.relearn();
             if (BLINK_MIC.equals(key)) {
@@ -631,6 +632,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         pane.setLaneWarn(prefs.getInt(LANE_WARN, 0) == 0);
         pane.setBlinker(blinkerMic);
         pane.setVoice(prefs.getInt(VOICE, 0) == 0);
+        pane.setShowStats(prefs.getInt(SHOW_STATS, 0) == 1);
         pane.setApproachWarn(prefs.getInt(APPROACH, 0) == 0);
         if (trace == null) {
             java.io.File ext = getExternalFilesDir("trace");

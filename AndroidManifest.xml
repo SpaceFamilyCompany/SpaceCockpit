@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.navi.dash" android:versionCode="84" android:versionName="2.0">
+    package="dev.navi.dash" android:versionCode="85" android:versionName="2.0.1">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="31" />
     <!-- 通信は、天気の取得、スペースミュージックの再生、Googleカレンダーの予定の読み込み（連携したときだけ）に使う。位置情報は速度の表示と曲の選択に使い、
          天気で「現在地」を選んだときだけ、約10km単位に丸めて送る。 -->

@@ -62,6 +62,8 @@ class CameraHud extends View {
     boolean radarFull;
     /** 録画の印を出すか。CarPlay版では、CarPlayの「DASH」のボタンが赤くなるので出さない。 */
     boolean showRec = true;
+    /** 本体の様子（FPS・CPU・温度・空きメモリ）。ふだんは出さない（設定で出せる）。 */
+    boolean showStats;
 
     /** 部品の中に描くため、左上へ動かして大きさを合わせる。戻すときは restoreToCount。 */
     private int enter(Canvas c, WidgetPlace p, float w, float h, float m) {
@@ -153,14 +155,17 @@ class CameraHud extends View {
             if (!tracks.isEmpty()) postInvalidateDelayed(50);
         }
         // 下のほうはハンドルで隠れるので、数字は上に置く。
+        // 見つけた数は、1つ以上あるものだけ出す（すっきりさせるため）。
         int save = enter(c, counts, w, h, m);
-        counter(c, 40 * d, 22 * d, aiOn ? people : -1, Detection.PERSON);
-        counter(c, 120 * d, 22 * d, aiOn ? bikes : -1, Detection.BIKE);
-        counter(c, 200 * d, 22 * d, aiOn ? vehicles : -1, Detection.VEHICLE);
+        if (aiOn && people > 0) counter(c, 40 * d, 22 * d, people, Detection.PERSON);
+        if (aiOn && bikes > 0) counter(c, 120 * d, 22 * d, bikes, Detection.BIKE);
+        if (aiOn && vehicles > 0) counter(c, 200 * d, 22 * d, vehicles, Detection.VEHICLE);
         c.restoreToCount(save);
-        save = enter(c, stats, w, h, m);
-        stats(c, (stats.baseW - 4) * d, 14 * d);
-        c.restoreToCount(save);
+        if (showStats) {
+            save = enter(c, stats, w, h, m);
+            stats(c, (stats.baseW - 4) * d, 14 * d);
+            c.restoreToCount(save);
+        }
         noticeBanner(c, w, h);
     }
 
@@ -291,7 +296,7 @@ class CameraHud extends View {
         float pw = radarPlace.baseW * d * k, ph = radarPlace.baseH * d * k;
         oval.set(x0, y0, x0 + pw, y0 + ph);
         cell.setColor(0xFF000000);
-        cell.setAlpha(140);
+        cell.setAlpha(100);
         c.drawRoundRect(oval, 10 * d, 10 * d, cell);
         float laneW = pw / 3.4f, cx = x0 + pw / 2, base = y0 + ph - 14 * d * k, top = y0 + 8 * d * k;
         boolean caution = false, danger = false;
@@ -306,7 +311,7 @@ class CameraHud extends View {
         zoneRect(c, cx - Radar.OWN_HALF * laneW, ly(Radar.DANGER_M, base, top), cx + Radar.OWN_HALF * laneW, base, RED, danger);
         // 車線の線（破線）と、距離の目盛り。
         line.setColor(0xFFFFFFFF);
-        line.setAlpha(140);
+        line.setAlpha(90);
         line.setStrokeWidth(1.5f * d);
         for (float lane : new float[] {-1.5f, -0.5f, 0.5f, 1.5f}) {
             float x = cx + lane * laneW;
@@ -365,12 +370,12 @@ class CameraHud extends View {
         boolean alert = laneLevel > 0;
         int alertColor = laneLevel >= Alarm.WARNING ? RED : YELLOW;
         boolean toRight = !Float.isNaN(laneOffset) && laneOffset > 0;
-        laneLine(c, w, h, memLeft, -1, CYAN, 170, true, 2.5f);
-        laneLine(c, w, h, memRight, 1, CYAN, 170, true, 2.5f);
-        if (!Float.isNaN(seeLeft)) laneLine(c, w, h, seeLeft, -1, alert && !toRight ? alertColor : 0xFFFFFFFF,
-                alert && !toRight ? 255 : 200, false, alert && !toRight ? 6 : 3);
-        if (!Float.isNaN(seeRight)) laneLine(c, w, h, seeRight, 1, alert && toRight ? alertColor : 0xFFFFFFFF,
-                alert && toRight ? 255 : 200, false, alert && toRight ? 6 : 3);
+        // ふだんは、覚えた車線を薄い点線で出すだけ。寄ったときだけ、その側の線を黄か赤で太く出す。
+        laneLine(c, w, h, memLeft, -1, CYAN, 90, true, 2);
+        laneLine(c, w, h, memRight, 1, CYAN, 90, true, 2);
+        if (!alert) return;
+        if (!toRight && !Float.isNaN(seeLeft)) laneLine(c, w, h, seeLeft, -1, alertColor, 255, false, 6);
+        if (toRight && !Float.isNaN(seeRight)) laneLine(c, w, h, seeRight, 1, alertColor, 255, false, 6);
     }
 
     /** 知らせの短い文字（危険は赤、注意は黄、ほかは水色）。 */
@@ -445,14 +450,14 @@ class CameraHud extends View {
         path.lineTo(Radar.xAt(half, far) * w, Radar.rowAt(far) * h);
         path.lineTo(Radar.xAt(half, near) * w, Radar.rowAt(near) * h);
         path.close();
-        if (hit) {
-            cell.setColor(color);
-            cell.setAlpha(70);
-            c.drawPath(path, cell);
-        }
+        // 何も入っていないときは描かない（すっきりさせるため）。
+        if (!hit) return;
+        cell.setColor(color);
+        cell.setAlpha(70);
+        c.drawPath(path, cell);
         line.setColor(color);
-        line.setAlpha(hit ? 230 : 120);
-        line.setStrokeWidth((hit ? 3 : 2) * d);
+        line.setAlpha(230);
+        line.setStrokeWidth(3 * d);
         c.drawPath(path, line);
     }
 }

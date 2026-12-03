@@ -267,6 +267,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             if (hud.mode != CameraHud.FULL) return false;
             for (WidgetPlace p : hud.widgets) {
                 if (p == hud.rec && !hud.showRec) continue;
+                if (p == hud.stats && !hud.showStats) continue;
                 if (p.hit(e.getX(), e.getY(), w, h, m, d)) { held = p; break; }
             }
             if (held == null) return false;
@@ -358,6 +359,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
 
     void setApproachWarn(boolean on) { approachOn = on; }
     void setVoice(boolean on) { notifier().voiceOn = on; }
+    void setShowStats(boolean on) { hud.showStats = on; hud.invalidate(); }
 
     private Notifier notifier() {
         if (notifier != null) return notifier;
