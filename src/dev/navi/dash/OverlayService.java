@@ -276,6 +276,44 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         @Override public void run() { if (!musicPlaying && page != MUSIC) dropMusic(); }
     };
 
+    /**
+     * 天ノ音と放送局のページも、見ていなくて、音も鳴っていなければ閉じる。
+     * WebView は1つ動いているだけで約160MBを使い、AIを始める空きが足りなくなった（2026-12-03 19:27〜）。
+     * 鳴っているかは、ページの中の audio と video が止まっているかで見る。
+     */
+    private final Runnable closeIdlePages = new Runnable() {
+        @Override public void run() {
+            if (page != AMA) closeIfSilent(ama, new Runnable() { @Override public void run() { dropAma(); } });
+            if (page != STATION) closeIfSilent(station, new Runnable() { @Override public void run() { dropStation(); } });
+        }
+    };
+
+    /**
+     * 音が鳴っているか。放送局は audio、天ノ音は再生ボタン（#play の aria-pressed）で見る。
+     * 放送局の飾りの動画は音を消して流れ続けるので、音の出ないものは数えない。
+     */
+    private static final String PLAYING_JS = "(function(){try{"
+            + "var p=document.querySelector('#play');if(p&&p.getAttribute('aria-pressed')==='true')return true;"
+            + "return Array.prototype.some.call(document.querySelectorAll('audio,video'),"
+            + "function(m){return !m.paused&&!m.ended&&!m.muted&&m.volume>0;});}catch(e){return true;}})()";
+
+    private void closeIfSilent(final WebView web, final Runnable close) {
+        if (web == null) return;
+        web.evaluateJavascript(PLAYING_JS, new android.webkit.ValueCallback<String>() {
+            @Override public void onReceiveValue(String v) {
+                if ("false".equals(v)) {
+                    close.run();
+                    Health.event("PAGE closed (idle) freeMb=" + freeMb);
+                } else {
+                    // 鳴っている（か分からない）ときは、あとでもう一度見る。
+                    handler.postDelayed(closeIdlePages, MUSIC_IDLE_MS);
+                }
+            }
+        });
+    }
+
+    private void dropStation() { destroy(station); station = null; }
+
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override
@@ -402,10 +440,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         blinkerMic.stop();
         if (trace != null) trace.release();
         trace = null;
-        if (station != null) {
-            station.destroy();
-            station = null;
-        }
+        handler.removeCallbacks(closeIdlePages);
+        dropStation();
         if (running == this) running = null;
         prefs.unregisterOnSharedPreferenceChangeListener(settings);
         Health.event("OVERLAY stop");
@@ -976,13 +1012,18 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         }
         if (xmb != null && xmb.at() != index) xmb.mark(index);
         handler.removeCallbacks(closeIdleMusic);
+        handler.removeCallbacks(closeIdlePages);
         if (index == AMA) openAma();
         if (index == MUSIC) openMusic();
         if (index == STATION && station == null) {
             station = Station.create(this);
             pages[STATION].addView(station, new FrameLayout.LayoutParams(FILL, FILL));
         }
-        else if (music != null) handler.postDelayed(closeIdleMusic, MUSIC_IDLE_MS);
+        // 見ていないページは、1分たっても鳴っていなければ閉じる。
+        if (music != null && index != MUSIC) handler.postDelayed(closeIdleMusic, MUSIC_IDLE_MS);
+        if ((ama != null && index != AMA) || (station != null && index != STATION)) {
+            handler.postDelayed(closeIdlePages, MUSIC_IDLE_MS);
+        }
         applyTyping();
         showWeather();
     }
