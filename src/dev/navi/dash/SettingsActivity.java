@@ -77,6 +77,18 @@ public class SettingsActivity extends Activity {
                 new String[] {"鳴らす", "鳴らさない"}, new int[] {0, 1}));
         place.addView(choice("ウインカーの音をマイクで聞く（試し・音は残さない）", OverlayService.BLINK_MIC,
                 new String[] {"聞く", "聞かない"}, new int[] {0, 1}));
+        int lag = prefs.getInt(OverlayService.BLINK_LAG, 0);
+        final TextView blinkNote = label(lag > 0
+                ? "この車のウインカー：毎分" + Blinker.perMinute(lag) + "回（覚えました）"
+                : "この車のウインカー：まだ覚えていません（最初の5回で覚えます）", 15, skin.sub);
+        place.addView(blinkNote);
+        place.addView(button("ウインカーの速さを覚え直す", new Runnable() {
+            @Override public void run() {
+                prefs.edit().putInt(OverlayService.BLINK_LAG, 0)
+                        .putInt(OverlayService.BLINK_RELEARN, prefs.getInt(OverlayService.BLINK_RELEARN, 0) + 1).apply();
+                blinkNote.setText("この車のウインカー：覚え直しています（次の5回で覚えます）");
+            }
+        }));
         right.addView(place, below2);
         row.addView(right, card());
         page.addView(row);

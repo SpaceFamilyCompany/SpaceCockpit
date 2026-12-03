@@ -52,6 +52,20 @@ public class BlinkerTest {
         run(s, 6, 0.75f, 300, false, 6);
         run(s, 6, 0, 300, false, 7);
         check("止まったら、ウインカー中でなくなる", !s.on());
+        // 最初の数回で、この車の間隔（0.70秒、毎分約86回）を覚える。
+        Blinker l = new Blinker();
+        for (int k = 0; k < Blinker.LEARN; k++) {
+            run(l, 5, 0.70f, 300, false, 10 + k);
+            run(l, 6, 0, 300, false, 20 + k);
+        }
+        check("最初の数回で、ウインカーの間隔を覚える", Blinker.perMinute(l.learned) >= 83 && Blinker.perMinute(l.learned) <= 89);
+        run(l, 6, 0.52f, 300, false, 30);
+        check("覚えた後は、違う速さのくり返し（音楽など）では、ウインカーと思わない", !l.on());
+        run(l, 6, 0, 300, false, 31);
+        run(l, 6, 0.70f, 1500, false, 32);
+        check("覚えた間隔なら、うるさい中でも分かる", l.on());
+        l.relearn();
+        check("覚え直せる", l.learned == 0);
         System.out.println(n + "項目すべて合格");
     }
 }

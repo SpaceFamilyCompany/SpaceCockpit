@@ -90,6 +90,13 @@ final class BlinkerMic {
         thread.start();
     }
 
+    /** 覚えたウインカーの間隔を消して、最初の数回から覚え直す。 */
+    void relearn() {
+        relearnAsked = true;
+        Health.event("BLINK relearn");
+    }
+    private volatile boolean relearnAsked;
+
     void stop() {
         wanted = false;
         yielded = false;
@@ -120,16 +127,30 @@ final class BlinkerMic {
             mySession = rec.getAudioSessionId();
             rec.startRecording();
             Health.event("BLINK mic start");
+            final android.content.SharedPreferences prefs =
+                    context.getSharedPreferences("dash", Context.MODE_PRIVATE);
+            blinker.learned = prefs.getInt(OverlayService.BLINK_LAG, 0);
+            int saved = blinker.learned;
             short[] buf = new short[Blinker.FRAME];
             boolean was = false;
             while (running && gen == generation) {
                 int n = rec.read(buf, 0, buf.length);
                 if (n <= 0) continue;
+                if (relearnAsked) {
+                    relearnAsked = false;
+                    blinker.relearn();
+                }
                 boolean on = blinker.step(buf, n);
+                if (blinker.learned != saved) {
+                    saved = blinker.learned;
+                    prefs.edit().putInt(OverlayService.BLINK_LAG, saved).apply();
+                    Health.event("BLINK learned lag=" + saved + " perMin=" + Blinker.perMinute(saved));
+                }
                 long now = SystemClock.elapsedRealtime();
                 if (on) lastOn = now;
                 if (on != was) {
-                    Health.event("BLINK " + (on ? "on" : "off") + " score=" + String.format(java.util.Locale.US, "%.2f", blinker.score()));
+                    Health.event("BLINK " + (on ? "on" : "off") + " score=" + String.format(java.util.Locale.US, "%.2f", blinker.score())
+                            + " lag=" + blinker.bestLag());
                     was = on;
                 }
             }

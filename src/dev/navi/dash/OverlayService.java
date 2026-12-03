@@ -113,7 +113,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     /** 設定の画面で選ぶ。メニューは 0=右・1=左、0=下・1=上。車内の向きは 0=自動・1=そのまま・2=上下逆。 */
     static final String MENU_SIDE = "menuSide", MENU_EDGE = "menuEdge", CABIN_ORIENT = "cabinOrient",
             MENU_HIDE = "menuKeep", LANE_WARN = "laneWarn",
-            BLINK_MIC = "blinkMic", VOICE = "voice", APPROACH = "approachWarn";
+            BLINK_MIC = "blinkMic", VOICE = "voice", APPROACH = "approachWarn",
+            BLINK_LAG = "blinkLag", BLINK_RELEARN = "blinkRelearn";
     /** ウインカーの音を聞くマイク（試し）。 */
     private final BlinkerMic blinkerMic = new BlinkerMic();
     /** 前のカメラで見つけたものの記録。録画に枠とレーダーを重ねるため。 */
@@ -251,6 +252,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             if (LANE_WARN.equals(key) && pane != null) pane.setLaneWarn(p.getInt(key, 0) == 0);
             if (VOICE.equals(key) && pane != null) pane.setVoice(p.getInt(key, 0) == 0);
             if (APPROACH.equals(key) && pane != null) pane.setApproachWarn(p.getInt(key, 0) == 0);
+            if (BLINK_RELEARN.equals(key)) blinkerMic.relearn();
             if (BLINK_MIC.equals(key)) {
                 if (p.getInt(key, 0) == 0) blinkerMic.start(OverlayService.this);
                 else blinkerMic.stop();

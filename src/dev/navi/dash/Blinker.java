@@ -15,6 +15,19 @@ final class Blinker {
     /** 最後に見つけてから、この時間はウインカー中とみなす（車線を変え終わるまで）。 */
     static final long HOLD_MS = 3000;
 
+    /**
+     * この車のウインカーの間隔（コマ数、20ミリ秒ごと）。0 はまだ覚えていない。
+     * 最初の LEARN 回で間隔がそろったら覚え、それからは、その前後だけを探す。
+     */
+    static final int LEARN = 5, NEAR = 2;
+    static final float LEARNED_ON_AT = 0.38f;
+    int learned;
+    private final int[] samples = new int[LEARN];
+    private int sampled, bestLag;
+
+    /** 覚えた間隔を、1分あたりの点滅の回数で。覚えていなければ 0。 */
+    static int perMinute(int lag) { return lag <= 0 ? 0 : Math.round(60f / (lag * FRAME / (float) RATE)); }
+
     private final float[] energy = new float[HISTORY];
     private final float[] onset = new float[HISTORY];
     private int at, filled;
@@ -47,8 +60,12 @@ final class Blinker {
         if (filled < HISTORY) filled++;
         if (filled < HISTORY || at % 5 != 0) return on;
         score = periodic();
-        if (!on && score > ON_AT) on = true;
-        else if (on && score < OFF_AT) on = false;
+        if (!on && score > (learned > 0 ? LEARNED_ON_AT : ON_AT)) {
+            on = true;
+            if (learned == 0) learn(bestLag);
+        } else if (on && score < OFF_AT) {
+            on = false;
+        }
         return on;
     }
 
@@ -66,12 +83,32 @@ final class Blinker {
         for (int i = 0; i < HISTORY; i++) var += (smooth(i) - mean) * (smooth(i) - mean);
         if (var < 1e-3f) return 0;
         float best = 0;
-        for (int lag = MIN_LAG; lag <= MAX_LAG; lag++) {
-            float r1 = corr(lag, mean, var), r2 = corr(2 * lag, mean, var);
-            best = Math.max(best, Math.min(r1, r2));
+        int lo = learned > 0 ? Math.max(MIN_LAG, learned - NEAR) : MIN_LAG;
+        int hi = learned > 0 ? Math.min(MAX_LAG, learned + NEAR) : MAX_LAG;
+        for (int lag = lo; lag <= hi; lag++) {
+            float r1 = corr(lag, mean, var), r2 = corr(2 * lag, mean, var), v = Math.min(r1, r2);
+            if (v > best) { best = v; bestLag = lag; }
         }
         return best;
     }
+
+    /** 鳴り始めた時の間隔をためる。LEARN 回そろったら（ずれが3コマ以内）、その真ん中を覚える。 */
+    private void learn(int lag) {
+        samples[sampled % LEARN] = lag;
+        sampled++;
+        if (sampled < LEARN) return;
+        int[] s = samples.clone();
+        java.util.Arrays.sort(s);
+        if (s[LEARN - 1] - s[0] <= 3) learned = s[LEARN / 2];
+    }
+
+    /** 覚え直す。 */
+    void relearn() {
+        learned = 0;
+        sampled = 0;
+    }
+
+    int bestLag() { return bestLag; }
 
     private float corr(int lag, float mean, float var) {
         // 「カチ」は1コマ（20ミリ秒）の幅しかないので、間隔が半端なときにも合うよう、前後のコマにならす。
