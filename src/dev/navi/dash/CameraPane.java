@@ -362,15 +362,29 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             laneRows[i] = out;
         }
         int level = lane.step(laneRows);
-        if (level == 0) return;
-        if (blinker != null && blinker.active(now)) {
-            Health.event("LANE level=" + level + " quiet (blinker)");
-            return;
+        // HUDに、覚えた車線と今見えている線を渡す（映像の表示の割合に直す）。
+        float sx = frameW / LaneWatch.W, off = (frameW - vw) / 2;
+        hud.laneRefY = LaneWatch.REF_ROW * frameH / vh;
+        hud.laneSlope = 2.2f * sx / (frameH / 270f) * vh / vw;
+        hud.memLeft = (lane.left() * sx - off) / vw;
+        hud.memRight = (lane.right() * sx - off) / vw;
+        hud.seeLeft = Float.isNaN(lane.seenLeft) ? Float.NaN : (lane.seenLeft * sx - off) / vw;
+        hud.seeRight = Float.isNaN(lane.seenRight) ? Float.NaN : (lane.seenRight * sx - off) / vw;
+        hud.laneOffset = lane.offset();
+        boolean quiet = blinker != null && blinker.active(now);
+        int shown = quiet ? 0 : level;
+        if (shown != hud.laneLevel) {
+            if (shown > 0 || hud.laneLevel > 0) Health.event("LANE level=" + level + (quiet ? " quiet (blinker)" : "")
+                    + (hud.radarPlace.full ? "" : " (radar small)"));
+            if (trace != null && shown > 0) trace.lane(System.currentTimeMillis(), shown);
         }
-        Health.event("LANE level=" + level);
-        if (trace != null) trace.lane(System.currentTimeMillis(), level);
+        hud.laneLevel = shown;
+        if (shown > 0) hud.laneAt = now;
+        if (hud.radarPlace.full) hud.invalidate();
+        // はみ出しの音は、道に範囲を重ねている（レーダーの全画面）ときだけ鳴らす。所長の決定（2026-12-03）。
+        if (shown == 0 || !hud.radarPlace.full) return;
         if (beeper == null) beeper = new Beeper(new android.os.Handler(android.os.Looper.getMainLooper()));
-        beeper.warn(level, now);
+        beeper.warn(shown, now);
     }
 
     void setHud(int mode) {

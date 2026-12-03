@@ -52,6 +52,14 @@ class CameraHud extends View {
     final Tracker tracker = new Tracker();
     /** レーダーの場所と大きさ。全画面のときは、映像全体に半透明で重ねる。 */
     final RadarPlace radarPlace = new RadarPlace();
+    /**
+     * 車線の記憶（表示の割合）。基準の行 laneRefY での、覚えた線（mem）と今見えた線（see、見えなければ NaN）。
+     * laneSlope は、1行下がるごとに線が外へずれる量（幅の割合 ÷ 高さの割合）。
+     */
+    float laneRefY = Float.NaN, laneSlope, memLeft = Float.NaN, memRight = Float.NaN,
+            seeLeft = Float.NaN, seeRight = Float.NaN, laneOffset = Float.NaN;
+    int laneLevel;
+    long laneAt = -1;
 
     float margin() { return 12 * d; }
     float density() { return d; }
@@ -108,7 +116,10 @@ class CameraHud extends View {
                 target(c, t, age, t.unseen(now), w, h);
             }
             // 全画面のときは、道の上に範囲を重ねる。小さいレーダーは、どちらでも出す。
-            if (radarPlace.full) roadLayer(c, tracks, w, h);
+            if (radarPlace.full) {
+                laneMemory(c, w, h);
+                roadLayer(c, tracks, w, h);
+            }
             radar(c, tracks, radarPlace.ox(w, m, d), radarPlace.oy(h, m, d), radarPlace.scale);
             // 印があるときだけ動かす。枠が縮む短い間だけ、細かく描き直す。
             if (!tracks.isEmpty()) postInvalidateDelayed(50);
@@ -272,6 +283,7 @@ class CameraHud extends View {
         line.setAlpha(80);
         line.setStrokeWidth(1 * d);
         fill.setTextSize(9 * d * k);
+        fill.setTextAlign(Paint.Align.LEFT);
         fill.setColor(CYAN);
         for (int m : new int[] {10, 25, 50}) {
             float y = ly(m, base, top);
@@ -279,11 +291,13 @@ class CameraHud extends View {
             c.drawText(m + "m", x0 + 3 * d, y - 2 * d, fill);
         }
         line.setAlpha(255);
-        // 自分の車。
+        // 自分の車。道に重ねているときは、覚えた車線の中のずれも見せる（軌道）。
+        float carX = cx;
+        if (radarPlace.full && !Float.isNaN(laneOffset)) carX = cx + Math.max(-1.2f, Math.min(1.2f, laneOffset)) * laneW;
         path.reset();
-        path.moveTo(cx, base - 8 * d * k);
-        path.lineTo(cx - 6 * d * k, base + 5 * d * k);
-        path.lineTo(cx + 6 * d * k, base + 5 * d * k);
+        path.moveTo(carX, base - 8 * d * k);
+        path.lineTo(carX - 6 * d * k, base + 5 * d * k);
+        path.lineTo(carX + 6 * d * k, base + 5 * d * k);
         path.close();
         cell.setColor(CYAN);
         cell.setAlpha(230);
@@ -307,6 +321,48 @@ class CameraHud extends View {
                 c.drawCircle(x, y, s * 2.2f, line);
             }
         }
+    }
+
+    /**
+     * 道に重ねる：覚えた車線（水色の点線）と、今見えている線（白）。はみ出しそうな側を、黄か赤で太く描き、
+     * 下に「車線」の知らせを出す。
+     */
+    private void laneMemory(Canvas c, float w, float h) {
+        if (Float.isNaN(laneRefY) || Float.isNaN(memLeft)) return;
+        boolean alert = laneLevel > 0;
+        int alertColor = laneLevel >= Alarm.WARNING ? RED : YELLOW;
+        boolean toRight = !Float.isNaN(laneOffset) && laneOffset > 0;
+        laneLine(c, w, h, memLeft, -1, CYAN, 170, true, 2.5f);
+        laneLine(c, w, h, memRight, 1, CYAN, 170, true, 2.5f);
+        if (!Float.isNaN(seeLeft)) laneLine(c, w, h, seeLeft, -1, alert && !toRight ? alertColor : 0xFFFFFFFF,
+                alert && !toRight ? 255 : 200, false, alert && !toRight ? 6 : 3);
+        if (!Float.isNaN(seeRight)) laneLine(c, w, h, seeRight, 1, alert && toRight ? alertColor : 0xFFFFFFFF,
+                alert && toRight ? 255 : 200, false, alert && toRight ? 6 : 3);
+        if (!alert) return;
+        String text = laneLevel >= Alarm.WARNING ? "車線をはみ出しています" : "車線に寄っています";
+        fill.setTextSize(20 * d);
+        fill.setTextAlign(Paint.Align.LEFT);
+        float tw = fill.measureText(text), y = h * 0.62f;
+        oval.set(w / 2 - tw / 2 - 14 * d, y - 26 * d, w / 2 + tw / 2 + 14 * d, y + 10 * d);
+        cell.setColor(alertColor);
+        cell.setAlpha(200);
+        c.drawRoundRect(oval, 12 * d, 12 * d, cell);
+        fill.setColor(0xFF000000);
+        c.drawText(text, w / 2 - tw / 2, y, fill);
+    }
+
+    /** 基準の行の位置 x から、行0.66〜0.86の線を描く。side は左が-1、右が1（下ほど外へ）。 */
+    private void laneLine(Canvas c, float w, float h, float x, int side, int color, int alpha, boolean dashed, float width) {
+        line.setColor(color);
+        line.setAlpha(alpha);
+        line.setStrokeWidth(width * d);
+        float y0 = 0.66f, y1 = 0.86f, step = dashed ? 0.025f : 0.2f;
+        for (float y = y0; y < y1 - 0.001f; y += step) {
+            float ya = y, yb = Math.min(y1, y + (dashed ? step * 0.55f : step));
+            float xa = x + side * laneSlope * (ya - laneRefY), xb = x + side * laneSlope * (yb - laneRefY);
+            c.drawLine(xa * w, ya * h, xb * w, yb * h, line);
+        }
+        line.setAlpha(255);
     }
 
     /** 距離 m を、レーダーの縦の位置に。近いところを広く見せるため、平方根で縮める。 */

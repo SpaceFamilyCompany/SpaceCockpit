@@ -33,6 +33,19 @@ final class LaneWatch {
 
     float left() { return left; }
     float right() { return right; }
+    /** 今のコマで見えた線（基準の行での位置）。見えなければ NaN。 */
+    float seenLeft = Float.NaN, seenRight = Float.NaN;
+    /** 基準の行（映像の高さの割合）。 */
+    static final float REF_ROW = REF / 270f;
+
+    /** 覚えた車線の真ん中から、車がどれだけずれたか（車線1本＝1、右がプラス）。見えなければ NaN。 */
+    float offset() {
+        float width = right - left, c = (left + right) / 2;
+        if (!Float.isNaN(seenLeft) && !Float.isNaN(seenRight)) return (c - (seenLeft + seenRight) / 2) / width;
+        if (!Float.isNaN(seenLeft)) return (left - seenLeft) / width;
+        if (!Float.isNaN(seenRight)) return (right - seenRight) / width;
+        return Float.NaN;
+    }
 
     /**
      * 1コマ分を調べる。rows[i] は ROWS[i] の行の明るさ（0〜255、長さ W）。見えない行は null。
@@ -51,6 +64,8 @@ final class LaneWatch {
         }
         float l = follow(candL, nl, lastL, missL);
         float r = follow(candR, nr, lastR, missR);
+        seenLeft = l;
+        seenRight = r;
         if (Float.isNaN(l)) { if (++missL > 25) lastL = left; } else { lastL = l; missL = 0; }
         if (Float.isNaN(r)) { if (++missR > 25) lastR = right; } else { lastR = r; missR = 0; }
         // 真ん中を走っているとき（線が覚えた位置の近く）だけ、ゆっくり覚え直す。
