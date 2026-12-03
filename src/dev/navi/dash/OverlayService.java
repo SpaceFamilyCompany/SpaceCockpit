@@ -116,6 +116,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             BLINK_MIC = "blinkMic";
     /** ウインカーの音を聞くマイク（試し）。 */
     private final BlinkerMic blinkerMic = new BlinkerMic();
+    /** 前のカメラで見つけたものの記録。録画に枠とレーダーを重ねるため。 */
+    private Trace trace;
     private final Runnable retryCabin = new Runnable() {
         @Override public void run() { refreshCabin(); }
     };
@@ -390,6 +392,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     @Override
     public void onDestroy() {
         blinkerMic.stop();
+        if (trace != null) trace.release();
+        trace = null;
         if (station != null) {
             station.destroy();
             station = null;
@@ -622,6 +626,11 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         pane.setCabinFlip(prefs.getBoolean(CABIN_FLIP, false));
         pane.setLaneWarn(prefs.getInt(LANE_WARN, 0) == 0);
         pane.setBlinker(blinkerMic);
+        if (trace == null) {
+            java.io.File ext = getExternalFilesDir("trace");
+            if (ext != null) trace = new Trace(ext);
+        }
+        pane.setTrace(trace);
         if (prefs.getInt(BLINK_MIC, 0) == 0) blinkerMic.start(this);
         if (prefs.getInt(CABIN_ORIENT, 0) != 0) pane.stopUpright();
         paneWindow = new OwnLayout(this, touches);

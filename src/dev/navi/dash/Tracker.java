@@ -236,6 +236,13 @@ class Tracker {
 
     private static float limit(float v) { return Math.max(-PREDICT_MAX, Math.min(PREDICT_MAX, v)); }
 
+    /** 確かめ終えたもの（画面に出しているもの）。位置は動かさない（記録に使う）。 */
+    List<Track> confirmedNow() {
+        List<Track> out = new ArrayList<>();
+        for (Track t : tracks) if (t.confirmed()) out.add(t);
+        return out;
+    }
+
     /** 表示するもの。呼ぶたびに、今の時刻まで丸を寄せる。 */
     List<Track> visible(long now) {
         float k = moved < 0 ? 1 : 1 - (float) Math.exp(-Math.max(0, now - moved) / SMOOTH_MS);

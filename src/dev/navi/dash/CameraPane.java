@@ -260,6 +260,10 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
 
     void setLaneWarn(boolean on) { laneOn = on; }
 
+    /** 見つけたものの記録（録画に重ねるため）。前のカメラだけ。 */
+    private Trace trace;
+    void setTrace(Trace t) { trace = t; }
+
     /** ウインカーの音（試し）。鳴っている間と、その後3秒は、はみ出しの音を鳴らさない。 */
     private BlinkerMic blinker;
     void setBlinker(BlinkerMic b) { blinker = b; }
@@ -291,6 +295,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             return;
         }
         Health.event("LANE level=" + level);
+        if (trace != null) trace.lane(System.currentTimeMillis(), level);
         if (beeper == null) beeper = new Beeper(new android.os.Handler(android.os.Looper.getMainLooper()));
         beeper.warn(level, now);
     }
@@ -457,6 +462,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                     aiAt = at;
                     lastFound = found.size();
                     hud.tracker.update(found, at, region);
+                    if (trace != null) trace.objects(System.currentTimeMillis(), hud.tracker.confirmedNow());
                     hud.aiOn = live;
                     hud.invalidate();
                 }
@@ -522,6 +528,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
 
     void tick(float kmh, boolean recording, int freeMb) {
         long now = SystemClock.elapsedRealtime();
+        if (trace != null) trace.flush();
         if (now - statsAt >= STATS_MS) {
             hud.fps = Math.round(frames * 1000f / (now - statsAt));
             frames = 0;
