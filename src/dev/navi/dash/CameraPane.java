@@ -53,6 +53,13 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private TextView cabinNote, label;
     private View border;
     private Size cabinSize;
+    /** 車内のカメラを上下逆に取り付けたとき、180度回して見せる。AIと写真も同じ向きになる。 */
+    private boolean cabinFlip;
+
+    void setCabinFlip(boolean on) {
+        cabinFlip = on;
+        fit(cabin, cabinSize);
+    }
     private String cabinMessage = "";
     private long cabinFrame = -1;
     private boolean cabinMain, small = true;
@@ -501,6 +508,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             frameW = shownW * scale;
             frameH = shownH * scale;
         }
+        if (target == cabin && cabinFlip) m.postRotate(180, cx, cy);
         // 上をそろえて、文字のある下の部分を枠の外に出す。
         m.postTranslate(0, (shownH * scale - vh) / 2);
         if (target == cabin) {

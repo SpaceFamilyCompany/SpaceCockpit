@@ -96,7 +96,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private android.graphics.SurfaceTexture cabinTexture;
     private int cabinRetries;
     private boolean cabinRecording;
-    private static final String CABIN_MAIN = "cabinMain", CABIN_SMALL = "cabinSmall";
+    private static final String CABIN_MAIN = "cabinMain", CABIN_SMALL = "cabinSmall",
+            CABIN_FLIP = "cabinFlip";
     private final Runnable retryCabin = new Runnable() {
         @Override public void run() { refreshCabin(); }
     };
@@ -569,6 +570,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             }
         });
         pane.setState(null, "カメラを開いています…");
+        pane.setCabinFlip(prefs.getBoolean(CABIN_FLIP, false));
         paneWindow = new OwnLayout(this, touches);
         paneWindow.addView(pane, new LinearLayout.LayoutParams(FILL, FILL));
         int[] r = state.solo() ? SOLO_CAMERA : new int[] {MAP_X, MAP_Y, MAP_W, MAP_H};
@@ -632,6 +634,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private void refreshCabin() {
         handler.removeCallbacks(retryCabin);
         boolean solo = state.solo();
+        cabin.flip(prefs.getBoolean(CABIN_FLIP, false));
         cabin.update(1, solo && pane != null ? cabinTexture : null, solo && recordOn);
     }
 
@@ -773,13 +776,23 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             });
         }
         XmbBar.Category stay = new XmbBar.Category() { @Override public void onSelect() { } };
-        TextView[] cam = xmb.add("◉", "カメラ", stay, "カメラへ", "全画面にする");
+        TextView[] cam = xmb.add("◉", "カメラ", stay, "カメラへ", "全画面にする", "車内の上下を反転");
         cameraButton = cam[0];
         cameraButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleCamera(); }
         });
         cam[1].setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleFull(); }
+        });
+        // 取り付けの向きは覚えておき、次から自動で直す。
+        cam[2].setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean on = !prefs.getBoolean(CABIN_FLIP, false);
+                prefs.edit().putBoolean(CABIN_FLIP, on).apply();
+                Health.event("cabin flip " + on);
+                if (pane != null) pane.setCabinFlip(on);
+                refreshCabin();
+            }
         });
         recordButton = xmb.add("●", "録画", stay, "● 録画")[0];
         recordButton.setOnClickListener(new View.OnClickListener() {
