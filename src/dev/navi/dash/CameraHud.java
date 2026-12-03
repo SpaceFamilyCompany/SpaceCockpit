@@ -183,7 +183,8 @@ class CameraHud extends View {
         int save;
         if (!noticeShown()) {
             save = enter(c, counts, w, h, m);
-            watchChip(c, people, bikes, vehicles);
+            if (skin == SKIN_GAME) tomChip(c, people, bikes, vehicles, anyCaution());
+            else watchChip(c, people, bikes, vehicles);
             c.restoreToCount(save);
         }
         if (showStats) {
@@ -572,6 +573,67 @@ class CameraHud extends View {
     }
 
     /** 「AI 見守り中」の札。見つけたものがあれば、その数を灰色で添える。 */
+    private final TomFace tomFace = new TomFace();
+
+    /** 気をつける範囲に、何かいるか。 */
+    private boolean anyCaution() {
+        for (Tracker.Track t : tracker.confirmedNow()) if (Radar.zone(t) != Radar.CLEAR) return true;
+        return false;
+    }
+
+    /** トムくんの顔の種類。AIが動いていなければ、理由があれば「お休み中」、なければ「起動中」。 */
+    int tomState(boolean caution) {
+        if (!aiOn) return aiReason == null || aiReason.isEmpty() ? TomFace.BOOT : TomFace.SLEEP;
+        return caution ? TomFace.ALERT : TomFace.WATCH;
+    }
+
+    /** ゲーム風：トムくんの顔が付いた札。まばたきは4秒に1回だけ（運転中に気が散らないように）。 */
+    private void tomChip(Canvas c, int people, int bikes, int vehicles, boolean caution) {
+        int state = tomState(caution);
+        String main = state == TomFace.WATCH ? "見守り中" : state == TomFace.ALERT ? "気をつけて"
+                : state == TomFace.SLEEP ? "お休み中" : "AI 起動中";
+        StringBuilder sb = new StringBuilder();
+        if (aiOn) {
+            if (people > 0) sb.append("人 ").append(people);
+            if (bikes > 0) sb.append(sb.length() > 0 ? "・" : "").append("バイク ").append(bikes);
+            if (vehicles > 0) sb.append(sb.length() > 0 ? "・" : "").append("車 ").append(vehicles);
+            if (stopped) sb.insert(0, sb.length() > 0 ? "停車中・" : "停車中");
+        } else {
+            sb.append(state == TomFace.SLEEP ? aiReason : "トムくんが目をさましています");
+        }
+        String sub = sb.toString();
+        float ch = 44 * d, av = 36 * d;
+        label.setTextAlign(Paint.Align.LEFT);
+        label.setTextSize(15 * d);
+        float mw = label.measureText(main);
+        label.setTextSize(12 * d);
+        float sw = sub.isEmpty() ? 0 : label.measureText(sub);
+        float cw = 4 * d + av + 10 * d + Math.max(mw, sw) + 18 * d;
+        float x = (counts.baseW * d - cw) / 2, y = (counts.baseH * d - ch) / 2;
+        box.set(x, y, x + cw, y + ch);
+        cell.setColor(GLASS);
+        c.drawRoundRect(box, ch / 2, ch / 2, cell);
+        line.setColor(INK);
+        line.setAlpha(36);
+        line.setStrokeWidth(1 * d);
+        c.drawRoundRect(box, ch / 2, ch / 2, line);
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean blink = now % 4000 < 160;
+        tomFace.avatar(c, x + 4 * d + av / 2, y + ch / 2, av, state, blink);
+        float tx = x + 4 * d + av + 10 * d;
+        label.setTextSize(15 * d);
+        label.setColor(state == TomFace.ALERT ? YELLOW : state == TomFace.SLEEP ? SUB : INK);
+        c.drawText(main, tx, y + (sub.isEmpty() ? ch / 2 + 5.5f * d : 19 * d), label);
+        if (!sub.isEmpty()) {
+            label.setTextSize(12 * d);
+            label.setColor(SUB);
+            c.drawText(sub, tx, y + 35 * d, label);
+        }
+        if (state == TomFace.WATCH || state == TomFace.ALERT) {
+            postInvalidateDelayed(blink ? 170 - now % 4000 : 4000 - now % 4000);
+        }
+    }
+
     private void watchChip(Canvas c, int people, int bikes, int vehicles) {
         String main = aiOn ? "AI 見守り中" : "AI 休み中";
         StringBuilder sb = new StringBuilder();
