@@ -73,6 +73,8 @@ public class SettingsActivity extends Activity {
                 new String[] {"鳴らす", "鳴らさない"}, new int[] {0, 1}));
         place.addView(choice("本体の様子（FPS・CPU・温度）をカメラに出す", OverlayService.SHOW_STATS,
                 new String[] {"出さない", "出す"}, new int[] {0, 1}));
+        place.addView(choice("カメラの上の見た目（スキン）", OverlayService.HUD_SKIN,
+                new String[] {"標準", "ゲーム風（丸いレーダー）"}, new int[] {0, 1}));
         place.addView(choice("レーダーの全画面（道に重ねる表示）の濃さ", OverlayService.LAYER,
                 new String[] {"とても薄い", "薄い", "ふつう"}, new int[] {1, 0, 2}));
         place.addView(choice("声のお知らせ", OverlayService.VOICE,

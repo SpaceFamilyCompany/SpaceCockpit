@@ -263,6 +263,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             if (hud.mode != CameraHud.FULL) return false;
             for (WidgetPlace p : hud.widgets) {
                 if (p == hud.stats && !hud.showStats) continue;
+                // 今の見た目で使っていないレーダーには触れない。
+                if ((p == hud.radarPlace || p == hud.roundPlace) && p != hud.radarNow()) continue;
                 if (p.hit(e.getX(), e.getY(), w, h, m, d)) { held = p; break; }
             }
             if (held == null) return false;
@@ -322,7 +324,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
             }
         } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
             if (!heldMoved && act == MotionEvent.ACTION_UP && SystemClock.uptimeMillis() - heldDownAt > 600) {
-                if (held == hud.radarPlace) {
+                if (held == hud.radarNow()) {
                     hud.radarFull = !hud.radarFull;
                     Health.event("RADAR full=" + hud.radarFull);
                 } else {
@@ -393,6 +395,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     void setApproachWarn(boolean on) { approachOn = on; }
     void setVoice(boolean on) { notifier().voiceOn = on; }
     void setShowStats(boolean on) { hud.showStats = on; hud.invalidate(); }
+
+    void setHudSkin(int skin) { hud.skin = skin; hud.invalidate(); }
     void setLayerAlpha(int a) { hud.layerAlpha = a; hud.invalidate(); }
 
     private Notifier notifier() {

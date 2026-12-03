@@ -58,9 +58,16 @@ class CameraHud extends View {
     final WidgetPlace speed = new WidgetPlace("speed", 150, 40, WidgetPlace.LEFT, 36, 4),
             counts = new WidgetPlace("counts", 260, 44, WidgetPlace.CENTER, 0, 6),
             stats = new WidgetPlace("stats", 190, 56, WidgetPlace.RIGHT, 0, 0),
-            radarPlace = new WidgetPlace("radar", 118, 170, WidgetPlace.LEFT, 0, 48);
+            radarPlace = new WidgetPlace("radar", 118, 170, WidgetPlace.LEFT, 0, 48),
+            roundPlace = new WidgetPlace("radarRound", 180, 180, WidgetPlace.LEFT, 0, 48);
     /** 押したときに先に調べる順（小さいものを先に）。 */
-    final WidgetPlace[] widgets = {speed, counts, stats, radarPlace};
+    final WidgetPlace[] widgets = {speed, counts, stats, radarPlace, roundPlace};
+    /** 見た目（スキン）。0：標準（四角いレーダー）、1：ゲーム風（丸いレーダー）。所長の希望（2026-12-03）。 */
+    static final int SKIN_STANDARD = 0, SKIN_GAME = 1;
+    int skin = SKIN_STANDARD;
+
+    /** 今の見た目で使うレーダーの場所。 */
+    WidgetPlace radarNow() { return skin == SKIN_GAME ? roundPlace : radarPlace; }
     /** レーダーを長押しすると、道の上にも範囲を重ねる。 */
     boolean radarFull;
     /** 本体の様子（FPS・CPU・温度・空きメモリ）。ふだんは出さない（設定で出せる）。 */
@@ -153,8 +160,9 @@ class CameraHud extends View {
                 roadLayer(c, tracks, w, h);
                 c.restoreToCount(layer);
             }
-            int save = enter(c, radarPlace, w, h, m);
-            radar(c, tracks, 0, 0, 1);
+            int save = enter(c, radarNow(), w, h, m);
+            if (skin == SKIN_GAME) roundRadar(c, tracks);
+            else radar(c, tracks, 0, 0, 1);
             c.restoreToCount(save);
             // 印があるときだけ動かす。枠が縮む短い間だけ、細かく描き直す。
             if (!tracks.isEmpty()) postInvalidateDelayed(50);
@@ -276,6 +284,92 @@ class CameraHud extends View {
      * 車線レーダー：上から見た3車線。下が自分の車、縦は距離（0〜50m、近いほど広く）。
      * 危険（赤）と注意（黄）の範囲は、ふだんは縁だけ。何かが入ったら塗る。
      */
+    /**
+     * ゲーム風の丸いレーダー。自分は真ん中より少し下で、上が進む向き。距離は、近いところを広く見せる。
+     * 地図はまだ出さない（GPSと OpenStreetMap の地図を入れたら、この下に敷く）。
+     */
+    private void roundRadar(Canvas c, List<Tracker.Track> tracks) {
+        float size = roundPlace.baseW * d, r = size / 2, cx = r, cy = r;
+        float ox = cx, oy = cy + r * 0.38f, reach = r * 1.3f;
+        boolean caution = false, danger = false;
+        for (Tracker.Track t : tracks) {
+            int z = Radar.zone(t);
+            caution |= z == Radar.CAUTION;
+            danger |= z == Radar.DANGER;
+        }
+        cell.setColor(0xDB0B1016);
+        c.drawCircle(cx, cy, r - 2 * d, cell);
+        int save = c.save();
+        path.reset();
+        path.addCircle(cx, cy, r - 4 * d, Path.Direction.CW);
+        c.clipPath(path);
+        // カメラが見ている範囲（前の扇形）。
+        path.reset();
+        path.moveTo(ox, oy);
+        oval.set(ox - reach, oy - reach, ox + reach, oy + reach);
+        path.arcTo(oval, -90 - 24, 48);
+        path.close();
+        cell.setColor(CYAN);
+        cell.setAlpha(26);
+        c.drawPath(path, cell);
+        // 距離の輪（10m・25m）。
+        line.setColor(SUB);
+        line.setAlpha(60);
+        line.setStrokeWidth(1.2f * d);
+        for (int m : new int[] {10, 25}) {
+            float rr = reach * (float) Math.sqrt(m / Radar.MAX_M);
+            c.drawCircle(ox, oy, rr, line);
+            label.setTextSize(9 * d);
+            label.setTextAlign(Paint.Align.LEFT);
+            label.setColor(SUB);
+            c.drawText(m + "m", ox + 3 * d, oy - rr - 2 * d, label);
+        }
+        // 見つけたもの。横は車線の幅 3.5m として、本当の向きに置く。
+        for (Tracker.Track t : tracks) {
+            float m = Radar.meters(t.bottom), lane = Radar.lane((t.left + t.right) / 2, t.bottom);
+            if (m > Radar.MAX_M || Math.abs(lane) > 1.7f) continue;
+            int zone = Radar.zone(lane, m);
+            float sx = lane * 3.5f, dist = (float) Math.hypot(sx, m);
+            float rr = reach * (float) Math.sqrt(Math.min(dist, Radar.MAX_M) / Radar.MAX_M);
+            float ang = (float) Math.atan2(sx, m);
+            float x = ox + rr * (float) Math.sin(ang), y = oy - rr * (float) Math.cos(ang), s = 5 * d;
+            cell.setColor(zone == Radar.DANGER ? RED : zone == Radar.CAUTION ? YELLOW : INK);
+            cell.setAlpha(zone == Radar.CLEAR ? 200 : 255);
+            if (t.kind == Detection.VEHICLE) {
+                oval.set(x - s, y - s * 1.5f, x + s, y + s * 1.5f);
+                c.drawRoundRect(oval, 2.5f * d, 2.5f * d, cell);
+            } else {
+                c.drawCircle(x, y, s, cell);
+            }
+            if (zone == Radar.DANGER) {
+                line.setColor(RED);
+                line.setAlpha(255);
+                line.setStrokeWidth(2 * d);
+                c.drawCircle(x, y, s * 2.2f, line);
+            }
+        }
+        c.restoreToCount(save);
+        // 自分（矢印と、うすい光）。
+        cell.setColor(CYAN);
+        cell.setAlpha(40);
+        c.drawCircle(ox, oy, 13 * d, cell);
+        path.reset();
+        path.moveTo(ox, oy - 10 * d);
+        path.lineTo(ox + 8 * d, oy + 8 * d);
+        path.lineTo(ox, oy + 4 * d);
+        path.lineTo(ox - 8 * d, oy + 8 * d);
+        path.close();
+        cell.setColor(CYAN);
+        cell.setAlpha(255);
+        c.drawPath(path, cell);
+        // わく。気をつけるときは黄、危ないときは赤。
+        line.setColor(danger ? RED : caution ? YELLOW : INK);
+        line.setAlpha(danger || caution ? 255 : 170);
+        line.setStrokeWidth((danger || caution ? 4 : 3) * d);
+        c.drawCircle(cx, cy, r - 3 * d, line);
+        line.setAlpha(255);
+    }
+
     private void radar(Canvas c, List<Tracker.Track> tracks, float x0, float y0, float k) {
         float pw = radarPlace.baseW * d * k, ph = radarPlace.baseH * d * k;
         oval.set(x0, y0, x0 + pw, y0 + ph);
