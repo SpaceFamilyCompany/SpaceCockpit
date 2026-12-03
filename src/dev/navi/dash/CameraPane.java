@@ -102,6 +102,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         video.setSurfaceTextureListener(this);
         addView(video);
         hud = new CameraHud(context);
+        loadRadar();
         hud.mode = hudMode;
         addView(hud);
         note = new TextView(context);
@@ -200,6 +201,13 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private final GestureDetector taps = new GestureDetector(getContext(),
             new GestureDetector.SimpleOnGestureListener() {
         @Override public boolean onDown(MotionEvent e) { return true; }
+        @Override public void onLongPress(MotionEvent e) {
+            if (!hud.radarPlace.full) return;
+            hud.radarPlace.full = false;
+            saveRadar();
+            hud.invalidate();
+            Health.event("RADAR full=false");
+        }
         @Override public boolean onDoubleTap(MotionEvent e) {
             listener.onDoubleTap();
             return true;
@@ -217,7 +225,80 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         }
     });
 
+    /** レーダーを動かしている間は、映像の操作（スワイプ・ダブルタップ）にしない。 */
+    private boolean radarDrag, radarMoved, radarScaling;
+    private float radarLastX, radarLastY;
+    private long radarDownAt;
+    private final android.view.ScaleGestureDetector radarZoom = new android.view.ScaleGestureDetector(getContext(),
+            new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        @Override public boolean onScale(android.view.ScaleGestureDetector g) {
+            radarScaling = true;
+            radarMoved = true;
+            hud.radarPlace.zoom(g.getScaleFactor());
+            hud.invalidate();
+            return true;
+        }
+    });
+
+    private void loadRadar() {
+        android.content.SharedPreferences p = getContext().getSharedPreferences("dash", Context.MODE_PRIVATE);
+        RadarPlace r = hud.radarPlace;
+        r.x = p.getFloat("radarX", -1);
+        r.y = p.getFloat("radarY", -1);
+        r.scale = p.getFloat("radarScale", 1);
+        r.full = p.getBoolean("radarFull", false);
+    }
+
+    private void saveRadar() {
+        RadarPlace r = hud.radarPlace;
+        getContext().getSharedPreferences("dash", Context.MODE_PRIVATE).edit()
+                .putFloat("radarX", r.x).putFloat("radarY", r.y).putFloat("radarScale", r.scale)
+                .putBoolean("radarFull", r.full).apply();
+    }
+
+    /**
+     * レーダーの上：1本指で動かす、2本指で大きさを変える、動かさずに長押しで全画面に重ねる。
+     * 全画面のときは、映像のどこかを長押しで、元の小さいレーダーに戻す。
+     */
+    private boolean radarTouch(MotionEvent e) {
+        int act = e.getActionMasked();
+        float w = hud.getWidth(), h = hud.getHeight(), m = hud.margin(), d = hud.density();
+        if (act == MotionEvent.ACTION_DOWN) {
+            radarDrag = hud.mode == CameraHud.FULL && hud.radarPlace.hit(e.getX(), e.getY(), w, h, m, d);
+            if (!radarDrag) return false;
+            radarMoved = false;
+            radarScaling = false;
+            radarLastX = e.getX();
+            radarLastY = e.getY();
+            radarDownAt = SystemClock.uptimeMillis();
+            return true;
+        }
+        if (!radarDrag) return false;
+        radarZoom.onTouchEvent(e);
+        if (act == MotionEvent.ACTION_MOVE && e.getPointerCount() == 1 && !radarScaling) {
+            float dx = e.getX() - radarLastX, dy = e.getY() - radarLastY;
+            if (radarMoved || Math.hypot(dx, dy) > 8 * d) {
+                radarMoved = true;
+                hud.radarPlace.move(dx, dy, w, h, m, d);
+                radarLastX = e.getX();
+                radarLastY = e.getY();
+                hud.invalidate();
+            }
+        } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            radarDrag = false;
+            if (!radarMoved && act == MotionEvent.ACTION_UP
+                    && SystemClock.uptimeMillis() - radarDownAt > 600) {
+                hud.radarPlace.full = true;
+                Health.event("RADAR full=true");
+            }
+            saveRadar();
+            hud.invalidate();
+        }
+        return true;
+    }
+
     @Override public boolean onTouchEvent(MotionEvent e) {
+        if (radarTouch(e)) return true;
         taps.onTouchEvent(e);
         if (!dual) return true;
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {

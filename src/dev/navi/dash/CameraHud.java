@@ -50,6 +50,11 @@ class CameraHud extends View {
     /** AIが動いていて、新しい結果があるときだけ true。 */
     boolean aiOn;
     final Tracker tracker = new Tracker();
+    /** レーダーの場所と大きさ。全画面のときは、映像全体に半透明で重ねる。 */
+    final RadarPlace radarPlace = new RadarPlace();
+
+    float margin() { return 12 * d; }
+    float density() { return d; }
     /** 分からない値は -1。0 ではなく「--」と出す。 */
     int fps = -1, freeMb = -1;
     Health.Vitals vitals = Health.Vitals.NONE;
@@ -102,7 +107,14 @@ class CameraHud extends View {
                 long age = t.age(now);
                 target(c, t, age, t.unseen(now), w, h);
             }
-            radar(c, tracks, m + 100 * d, m + 150 * d, 90 * d);
+            if (radarPlace.full) {
+                // 全画面：映像の下の真ん中を自分の車にして、映像全体に薄く重ねる。
+                int save = c.saveLayerAlpha(0, 0, w, h, 120);
+                radar(c, tracks, w / 2, h - 6 * d, Math.min(h - 12 * d, w * 0.55f));
+                c.restoreToCount(save);
+            } else {
+                radar(c, tracks, radarPlace.ox(w, m, d), radarPlace.oy(h, m, d), 90 * d * radarPlace.scale);
+            }
             // 印があるときだけ動かす。枠が縮む短い間だけ、細かく描き直す。
             if (!tracks.isEmpty()) postInvalidateDelayed(50);
         }
