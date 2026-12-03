@@ -21,6 +21,11 @@ final class LaneWatch {
     static final float NOTICE_AT = 0.45f, WARNING_AT = 0.2f;
     /** 続けてこの回数そうなったら知らせる（5回/秒で約0.6秒）。 */
     static final int HOLD = 3;
+    /** 真ん中にいたのが、この回数（5秒）より前なら、寄っていったのではないので鳴らさない（駐車場の白線など）。 */
+    static final int APPROACH = 25;
+    /** 1回の知らせは、この回数（8秒）で終える。止まったまま線の上にいるときに鳴り続けないように。 */
+    static final int EPISODE = 40;
+    private int sinceCentered = 999, episode = -1;
 
     private float left = LEFT0, right = RIGHT0, lastL = LEFT0, lastR = RIGHT0;
     private int missL = 99, missR = 99, noticeRun, warningRun;
@@ -57,6 +62,13 @@ final class LaneWatch {
         if (!Float.isNaN(r)) gap = Math.min(gap, r - center);
         noticeRun = gap < half * NOTICE_AT ? noticeRun + 1 : 0;
         warningRun = gap < half * WARNING_AT ? warningRun + 1 : 0;
+        boolean centered = gap >= half * 0.6f && gap != Float.POSITIVE_INFINITY;
+        sinceCentered = centered ? 0 : sinceCentered + 1;
+        // 真ん中から寄っていったときだけ、1回の知らせを始める。真ん中に戻るか、8秒で終える。
+        if (centered) episode = -1;
+        else if (episode >= 0) episode = ++episode > EPISODE ? -2 : episode;
+        if (episode == -1 && noticeRun >= HOLD && sinceCentered <= APPROACH) episode = 0;
+        if (episode < 0) return 0;
         if (warningRun >= HOLD) return Alarm.WARNING;
         if (noticeRun >= HOLD) return Alarm.NOTICE;
         return 0;

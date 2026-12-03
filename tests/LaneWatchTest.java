@@ -43,6 +43,15 @@ public class LaneWatchTest {
         int quiet = 0;
         for (int i = 0; i < 50; i++) quiet = Math.max(quiet, e.step(new int[LaneWatch.ROWS.length][]));
         check("線が見えないときは鳴らさない", quiet == 0);
+        LaneWatch p = new LaneWatch();
+        int parked = 0;
+        for (int i = 0; i < 200; i++) parked = Math.max(parked, p.step(frame(-60, true)));
+        check("止まったまま、線が真ん中にあるだけ（駐車場）なら鳴らさない", parked == 0);
+        LaneWatch h = new LaneWatch();
+        int late = 0;
+        for (int i = 0; i < 60; i++) h.step(frame(-i * 1.0f, true));
+        for (int i = 0; i < 100; i++) { int v = h.step(frame(-60, true)); if (i >= 50) late = Math.max(late, v); }
+        check("寄ったまま止まっても、8秒で鳴りやむ", late == 0);
         System.out.println(n + "項目すべて合格");
     }
 }
