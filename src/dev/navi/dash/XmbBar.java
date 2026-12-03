@@ -38,6 +38,8 @@ class XmbBar extends FrameLayout {
     private final Skin skin;
     private final LinearLayout rail, subs;
     private final FrameLayout bar;
+    /** 選んだ種類の後ろの枠。列は動かさず、この枠だけが、すべって移る。 */
+    private final View pill;
     private final TextView peek;
     private final List<TextView> icons = new ArrayList<>(), names = new ArrayList<>();
     private final List<Category> actions = new ArrayList<>();
@@ -88,8 +90,15 @@ class XmbBar extends FrameLayout {
         glass.setCornerRadius(dp(26));
         bar.setBackground(glass);
         bar.setClipChildren(true);
+        pill = new View(context);
+        GradientDrawable glow = new GradientDrawable();
+        glow.setColor((skin.text & 0x00FFFFFF) | 0x26000000);
+        glow.setStroke(dp(1), (skin.text & 0x00FFFFFF) | 0x50000000);
+        glow.setCornerRadius(dp(22));
+        pill.setBackground(glow);
+        bar.addView(pill, new FrameLayout.LayoutParams(0, dp(BAR_H - 8), Gravity.CENTER_VERTICAL));
         rail = new LinearLayout(context);
-        bar.addView(rail, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(BAR_H)));
+        bar.addView(rail, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_H)));
         LayoutParams bp = new LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_H), Gravity.BOTTOM);
         bp.setMargins(dp(8), 0, dp(8), dp(6));
         addView(bar, bp);
@@ -142,10 +151,8 @@ class XmbBar extends FrameLayout {
                 }
             }
         });
-        rail.addView(cell, new LinearLayout.LayoutParams(dp(CAT_W), dp(BAR_H)));
+        rail.addView(cell, new LinearLayout.LayoutParams(0, dp(BAR_H), 1f));
         // 列は枠より長いので、幅を決めておく（決めないと、枠の幅で切れる）。
-        rail.getLayoutParams().width = dp(CAT_W) * rail.getChildCount();
-        rail.requestLayout();
         icons.add(i);
         names.add(n);
         actions.add(select);
@@ -228,20 +235,10 @@ class XmbBar extends FrameLayout {
         for (int k = 0; k < icons.size(); k++) {
             boolean on = k == at;
             icons.get(k).setTextColor(on ? skin.accent : skin.sub);
-            icons.get(k).animate().scaleX(on ? 1.45f : 1f).scaleY(on ? 1.45f : 1f)
+            icons.get(k).animate().scaleX(on ? 1.3f : 1f).scaleY(on ? 1.3f : 1f)
                     .setDuration(450).setInterpolator(spring).start();
             names.get(k).setTextColor(on ? skin.text : skin.sub);
             names.get(k).setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            View cell = (View) icons.get(k).getParent();
-            if (on) {
-                GradientDrawable pill = new GradientDrawable();
-                pill.setColor((skin.text & 0x00FFFFFF) | 0x26000000);
-                pill.setStroke(dp(1), (skin.text & 0x00FFFFFF) | 0x50000000);
-                pill.setCornerRadius(dp(22));
-                cell.setBackground(pill);
-            } else {
-                cell.setBackground(null);
-            }
         }
         subs.removeAllViews();
         List<TextView> list = items.get(at);
@@ -268,22 +265,33 @@ class XmbBar extends FrameLayout {
 
     /** 右寄せでは、選んだ種類が右から2番目に来る（運転席から押しやすい）。左寄せでは左から2番目。 */
     private float target() {
-        return right ? bar.getWidth() - dp(CAT_W) * (at + 2) - dp(8) : dp(CAT_W) * (1 - at) + dp(8);
+        return cellW() * at + dp(3);
+    }
+
+    /** 列は枠いっぱいに、種類を同じ幅で並べる。 */
+    private float cellW() {
+        return rail.getWidth() / (float) Math.max(1, icons.size());
     }
 
     private void place(float drag) {
         offset = drag;
-        rail.setTranslationX(target() + drag);
+        int w = Math.round(cellW()) - dp(6);
+        if (w > 0 && pill.getLayoutParams().width != w) {
+            pill.getLayoutParams().width = w;
+            pill.requestLayout();
+        }
+        float x = target() + drag;
+        pill.setTranslationX(Math.max(0, Math.min(rail.getWidth() - w, x)));
     }
 
     private void glide() {
         if (moving != null) moving.cancel();
-        moving = ValueAnimator.ofFloat(rail.getTranslationX(), target());
+        moving = ValueAnimator.ofFloat(pill.getTranslationX(), target());
         moving.setDuration(550);
         moving.setInterpolator(spring);
         moving.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override public void onAnimationUpdate(ValueAnimator a) {
-                rail.setTranslationX((Float) a.getAnimatedValue());
+                pill.setTranslationX((Float) a.getAnimatedValue());
             }
         });
         moving.start();
@@ -372,17 +380,19 @@ class XmbBar extends FrameLayout {
             case MotionEvent.ACTION_MOVE:
                 record(e);
                 if (!dragging && Math.abs(dx) > 6 * d && Math.abs(dx) > Math.abs(dy)) dragging = true;
-                if (dragging) place(XmbMath.rubber(at, icons.size(), dx / d) * d);
+                // 枠が指に付いてくる。端より先は、ゴムのように重くする。
+                if (dragging) place(-XmbMath.rubber(at, icons.size(), -dx / d) * d);
                 return true;
             case MotionEvent.ACTION_UP:
                 poke();
                 if (dragging) {
                     dragging = false;
-                    int n = XmbMath.steps(at, icons.size(), dx / d, speed());
+                    int n = XmbMath.steps(at, icons.size(), -dx / d, -speed(), cellW() / d);
                     select(at + n);
                 } else {
                     int s = XmbMath.swipe(dx / d, dy / d);
-                    if (s == 1 || s == -1) select(at + s);
+                    // 枠を動かす向きと同じ。右へはらうと右の種類へ。
+                    if (s == 1 || s == -1) select(at - s);
                     else if (s != 0) step(s > 0 ? 1 : -1);
                 }
                 return true;
