@@ -29,6 +29,34 @@ class XmbBar extends FrameLayout {
         void onSelect();
     }
 
+    /**
+     * メニューを自分の窓に入れて、画面のどこへでも動かす係（進化型クロスメディアバー、2026-12-03）。
+     * 窓は、出ているときはバー（と項目）の大きさ、隠れているときは取っ手の大きさだけにする。
+     * そうすると、ほかの場所のタッチ（放送局の再生ボタンなど）をふさがない。
+     */
+    interface Host {
+        /** 隠れた・出た・項目が出た／消えたので、窓の大きさを合わせてほしい。 */
+        void layoutChanged();
+        /** 取っ手か ⋮⋮ をつかんで動かしている（画面の画素）。 */
+        void dragBy(float dx, float dy);
+        /** 動かし終わった。場所を覚えてほしい。 */
+        void dragEnd();
+    }
+
+    private Host host;
+
+    void setHost(Host host) { this.host = host; }
+
+    boolean isHidden() { return hidden; }
+
+    /** 今の種類に、上に出る項目があるか。 */
+    boolean hasSubs() { return !hidden && at < items.size() && !items.get(at).isEmpty(); }
+
+    static final int GRIP_W = 44;
+    private final TextView grip;
+    private float rawX, rawY;
+    private boolean handleDrag;
+
     /** 選んでいる種類を、もう一度押したときの動き（設定を開くなど）。ないものは null。 */
     private final List<Runnable> again = new ArrayList<>();
 
@@ -96,9 +124,46 @@ class XmbBar extends FrameLayout {
         glow.setStroke(dp(1), (skin.text & 0x00FFFFFF) | 0x50000000);
         glow.setCornerRadius(dp(22));
         pill.setBackground(glow);
-        bar.addView(pill, new FrameLayout.LayoutParams(0, dp(BAR_H - 8), Gravity.CENTER_VERTICAL));
+        FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(0, dp(BAR_H - 8), Gravity.CENTER_VERTICAL);
+        pl.leftMargin = dp(GRIP_W);
+        bar.addView(pill, pl);
         rail = new LinearLayout(context);
-        bar.addView(rail, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_H)));
+        FrameLayout.LayoutParams rl = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_H));
+        rl.leftMargin = dp(GRIP_W);
+        bar.addView(rail, rl);
+        // 左の端の ⋮⋮ をつかむと、メニューごと画面のどこへでも動かせる。
+        grip = new TextView(context);
+        grip.setText("⋮⋮");
+        grip.setTextSize(20);
+        grip.setTextColor(skin.sub);
+        grip.setGravity(Gravity.CENTER);
+        grip.setContentDescription("メニューを動かす");
+        bar.addView(grip, new FrameLayout.LayoutParams(dp(GRIP_W), dp(BAR_H), Gravity.START | Gravity.CENTER_VERTICAL));
+        grip.setOnTouchListener(new OnTouchListener() {
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                if (host == null) return false;
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        rawX = e.getRawX();
+                        rawY = e.getRawY();
+                        poke();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        host.dragBy(e.getRawX() - rawX, e.getRawY() - rawY);
+                        rawX = e.getRawX();
+                        rawY = e.getRawY();
+                        lastTouch = SystemClock.uptimeMillis();
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        host.dragEnd();
+                        poke();
+                        return true;
+                    default:
+                        return true;
+                }
+            }
+        });
         LayoutParams bp = new LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_H), Gravity.BOTTOM);
         bp.setMargins(dp(8), 0, dp(8), dp(6));
         addView(bar, bp);
@@ -106,16 +171,16 @@ class XmbBar extends FrameLayout {
         peek = new TextView(context);
         GradientDrawable tab = new GradientDrawable();
         tab.setColor(skin.accent);
-        tab.setCornerRadius(dp(3));
+        tab.setCornerRadius(dp(4));
         peek.setBackground(tab);
-        peek.setAlpha(0.45f);
+        peek.setAlpha(0.8f);
         peek.setGravity(Gravity.CENTER);
         peek.setVisibility(GONE);
         peek.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { wake(); }
         });
-        LayoutParams kp = new LayoutParams(dp(90), dp(5), Gravity.BOTTOM | Gravity.END);
-        kp.setMargins(dp(24), dp(10), dp(24), dp(10));
+        LayoutParams kp = new LayoutParams(dp(96), dp(8), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        kp.setMargins(dp(24), dp(18), dp(24), dp(18));
         addView(peek, kp);
         // 下に重ねるだけで、上のページへのタッチは邪魔しない。
         setClipChildren(false);
@@ -195,11 +260,10 @@ class XmbBar extends FrameLayout {
         subs.setLayoutParams(sp);
         LayoutParams bp = (LayoutParams) bar.getLayoutParams();
         bp.gravity = edge;
-        // 上に置くときは、左上のナビ本体の丸いボタンを避ける。
-        bp.setMargins(top ? dp(62) : dp(8), top ? dp(6) : 0, dp(8), top ? 0 : dp(6));
+        bp.setMargins(dp(8), top ? dp(6) : 0, dp(8), top ? 0 : dp(6));
         bar.setLayoutParams(bp);
         LayoutParams pp = (LayoutParams) peek.getLayoutParams();
-        pp.gravity = edge | side;
+        pp.gravity = edge | (host != null ? Gravity.CENTER_HORIZONTAL : side);
         peek.setLayoutParams(pp);
         if (hidden) bar.setTranslationY(hiddenY());
         bar.post(new Runnable() { @Override public void run() { place(0); paint(); } });
@@ -259,6 +323,7 @@ class XmbBar extends FrameLayout {
             subs.addView(t, lp);
         }
         subs.setVisibility(hidden || list.isEmpty() ? GONE : VISIBLE);
+        if (host != null && !hidden) host.layoutChanged();
     }
 
     /** 右寄せでは、選んだ種類が右から2番目に来る（運転席から押しやすい）。左寄せでは左から2番目。 */
@@ -314,12 +379,18 @@ class XmbBar extends FrameLayout {
                 .setInterpolator(spring).start();
         subs.setVisibility(GONE);
         peek.setVisibility(VISIBLE);
+        // 隠れ終わってから、窓を取っ手の大きさに縮める。
+        if (host != null) handler.postDelayed(new Runnable() {
+            @Override public void run() { if (hidden) host.layoutChanged(); }
+        }, 420);
     }
 
     void wake() {
         lastTouch = SystemClock.uptimeMillis();
         if (!hidden) return;
         hidden = false;
+        // 先に窓を広げてから、浮き上がらせる。
+        if (host != null) host.layoutChanged();
         bar.animate().translationY(0).alpha(1f).setDuration(400).setInterpolator(spring).start();
         peek.setVisibility(GONE);
         paint();
@@ -327,6 +398,8 @@ class XmbBar extends FrameLayout {
 
     /** バーと項目の上だけで受ける。上のページへのタッチは、そのまま下へ通す。 */
     private boolean mine(MotionEvent e) {
+        // 自分の窓にいるときは、窓がバーや取っ手の大きさなので、全部自分のもの。
+        if (host != null) return true;
         float y = e.getY();
         if (hidden) return top ? y < dp(90) : y > getHeight() - dp(90);
         if (onBar(y)) return true;
@@ -351,6 +424,13 @@ class XmbBar extends FrameLayout {
                 dragging = false;
                 samples = 0;
                 record(e);
+                // 取っ手だけのときは、こちらで受けて、押したら出す・つかんだら動かす。
+                if (hidden && host != null) {
+                    rawX = e.getRawX();
+                    rawY = e.getRawY();
+                    handleDrag = false;
+                    return true;
+                }
                 poke();
                 return false;
             case MotionEvent.ACTION_MOVE:
@@ -368,6 +448,7 @@ class XmbBar extends FrameLayout {
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
+        if (hidden && host != null) return handleTouch(e);
         float dx = e.getX() - startX, dy = e.getY() - startY;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -399,6 +480,37 @@ class XmbBar extends FrameLayout {
                     dragging = false;
                     glide();
                 }
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    /** 取っ手：押したら出す。10dp以上動かしたら、メニューの場所ごと動かす。 */
+    private boolean handleTouch(MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                rawX = e.getRawX();
+                rawY = e.getRawY();
+                startX = rawX;
+                startY = rawY;
+                handleDrag = false;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (!handleDrag && Math.hypot(e.getRawX() - startX, e.getRawY() - startY) < 10 * d) return true;
+                handleDrag = true;
+                host.dragBy(e.getRawX() - rawX, e.getRawY() - rawY);
+                rawX = e.getRawX();
+                rawY = e.getRawY();
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (handleDrag) host.dragEnd();
+                else wake();
+                handleDrag = false;
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                if (handleDrag) host.dragEnd();
+                handleDrag = false;
                 return true;
             default:
                 return true;

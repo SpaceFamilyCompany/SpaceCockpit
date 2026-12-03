@@ -62,9 +62,8 @@ public class SettingsActivity extends Activity {
         // ボタンは、画面の向きと同じ順（左を左、上を先）に並べる。覚える値は前と同じ。
         place.addView(choice("単体版の並び", OverlayService.SOLO_SWAP,
                 new String[] {"カメラを左", "カメラを右"}, new int[] {1, 0}));
-        place.addView(choice("メニューの縦の位置", OverlayService.MENU_EDGE,
-                new String[] {"上", "下"}, new int[] {1, 0}));
-        place.addView(choice("メニューを8秒で隠す（下のあたりをタップで出る）", OverlayService.MENU_HIDE,
+        // メニューの場所は、左の端の ⋮⋮ か取っ手をつかんで、画面のどこへでも動かす。
+        place.addView(choice("メニューを8秒で隠す（光る取っ手を押すと出る）", OverlayService.MENU_HIDE,
                 new String[] {"隠す", "隠さない"}, new int[] {0, 1}));
         place.addView(choice("車内カメラの向き", OverlayService.CABIN_ORIENT,
                 new String[] {"自動", "そのまま", "上下逆"}, new int[] {0, 1, 2}));

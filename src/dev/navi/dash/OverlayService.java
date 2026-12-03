@@ -166,7 +166,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         @Override public void onOwnDown(long downTime) { ownDown = downTime; }
 
         // 左でもカメラの上でも、下の端に触れたらメニューの列を出す（所長の希望、2026-12-03）。
-        @Override public void onBottomDown() { if (xmb != null) xmb.wake(); }
+        // 下のあたりのどこでも出す動きはやめた。押せなくなるボタンがあったので、取っ手だけで出す（2026-12-03）。
+        @Override public void onBottomDown() { }
 
         @Override public void onOutside(final long downTime) {
             // 自分の別の画面に触れたときも届くので、少し待って見分ける。
@@ -452,7 +453,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (camera != null) camera.close();
         if (cabin != null) cabin.close();
         if (root != null && root.getParent() != null) windows.removeViewImmediate(root);
-        for (View v : new View[] {ball, menu}) {
+        for (View v : new View[] {xmbWin, ball, menu}) {
             if (v != null && v.getParent() != null) windows.removeViewImmediate(v);
         }
         super.onDestroy();
@@ -488,8 +489,71 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         windows.addView(root, lp);
 
+        addXmbWindow();
         addBall();
         addMenu();
+    }
+
+    // ---- 進化型クロスメディアバー（2026-12-03、所長と試作で決めた「取っ手型」） ----
+
+    static final String XMB_X = "xmbX", XMB_Y = "xmbY";
+    private FrameLayout xmbWin;
+    /** バーの左上（画面の画素）。 */
+    private int barX, barY;
+
+    private int barBox() { return dp(76 + 12); }
+
+    private void addXmbWindow() {
+        xmbWin = new FrameLayout(this);
+        xmbWin.setClipChildren(false);
+        xmbWin.addView(xmb, new FrameLayout.LayoutParams(FILL, FILL));
+        barX = prefs.getInt(XMB_X, ((WindowManager.LayoutParams) root.getLayoutParams()).x);
+        barY = prefs.getInt(XMB_Y, 720 - barBox());
+        WindowManager.LayoutParams lp = params(0, 0, WIDTH, barBox());
+        lp.setTitle("DashboardXmb");
+        windows.addView(xmbWin, lp);
+        xmb.setHost(new XmbBar.Host() {
+            @Override public void layoutChanged() { layoutXmb(); }
+            @Override public void dragBy(float dx, float dy) {
+                barX += Math.round(dx);
+                barY += Math.round(dy);
+                layoutXmb();
+            }
+            @Override public void dragEnd() {
+                placeMenu();
+                layoutXmb();
+                prefs.edit().putInt(XMB_X, barX).putInt(XMB_Y, barY).apply();
+                Health.event("XMB at " + barX + "," + barY);
+            }
+        });
+        placeMenu();
+        layoutXmb();
+    }
+
+    /** 上の端の近くにあるときは、項目をバーの下に出す。 */
+    private boolean xmbTop() { return barY < dp(200); }
+
+    /** 窓の大きさと場所を、バーの場所と、隠れているか・項目が出ているかに合わせる。 */
+    private void layoutXmb() {
+        if (xmbWin == null || xmbWin.getParent() == null) return;
+        barX = Math.max(0, Math.min(1920 - WIDTH, barX));
+        barY = Math.max(0, Math.min(720 - barBox(), barY));
+        boolean top = xmbTop();
+        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) xmbWin.getLayoutParams();
+        if (xmb.isHidden()) {
+            // 取っ手だけ。まわりも押しやすいように、200×56dp。
+            lp.width = dp(200);
+            lp.height = dp(56);
+            lp.x = barX + WIDTH / 2 - lp.width / 2;
+            lp.y = top ? barY : barY + barBox() - lp.height;
+        } else {
+            int extra = xmb.hasSubs() ? dp(190) : 0;
+            lp.width = WIDTH;
+            lp.height = barBox() + extra;
+            lp.x = barX;
+            lp.y = top ? barY : barY - extra;
+        }
+        windows.updateViewLayout(xmbWin, lp);
     }
 
     private void addBall() {
@@ -654,6 +718,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         syncCamera();
         if (mode == PanelState.Mode.HIDDEN) hideMenu();
         root.setVisibility(mode == PanelState.Mode.HIDDEN ? View.GONE : View.VISIBLE);
+        if (xmbWin != null) xmbWin.setVisibility(full ? View.VISIBLE : View.GONE);
         // 小さくしたときは、透明にしてタッチも通す。音楽の処理は止めない。
         WindowManager.LayoutParams lp = (WindowManager.LayoutParams) root.getLayoutParams();
         lp.alpha = full ? 1f : 0f;
@@ -752,7 +817,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         tom.attach();
         pane.setTom(tom);
         // カメラの後ろに隠れないように、ボタンとメニューを上に出し直す。
-        for (View v : new View[] {ball, menu}) {
+        for (View v : new View[] {xmbWin, ball, menu}) {
+            if (v == null) continue;
             ViewGroup.LayoutParams top = v.getLayoutParams();
             windows.removeViewImmediate(v);
             windows.addView(v, top);
@@ -800,7 +866,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private void placeMenu() {
         if (xmb == null) return;
         // 項目と取っ手は、画面の真ん中の側に寄せる。左右を入れ替えると、一緒に反対へ移る（ハンドルの左右に合わせる）。
-        xmb.setPlace(!(state.solo() && swapped(prefs)), prefs.getInt(MENU_EDGE, 0) == 1);
+        xmb.setPlace(!(state.solo() && swapped(prefs)), xmbWin != null ? xmbTop() : prefs.getInt(MENU_EDGE, 0) == 1);
         // ふだんは隠す（0）。所長の要望（2026-12-03）。
         xmb.setAutoHide(prefs.getInt(MENU_HIDE, 0) == 0);
     }
@@ -1031,7 +1097,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 applyVisibility();
             }
         });
-        body.addView(xmb, new FrameLayout.LayoutParams(FILL, FILL));
+        // メニューは自分の窓に入れる（addXmbWindow）。左の画面の上には置かない。
         placeMenu();
         root.addView(body, new LinearLayout.LayoutParams(FILL, 0, 1f));
         show(CLOCK);
