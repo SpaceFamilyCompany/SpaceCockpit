@@ -396,7 +396,28 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     void setVoice(boolean on) { notifier().voiceOn = on; }
     void setShowStats(boolean on) { hud.showStats = on; hud.invalidate(); }
 
-    void setHudSkin(int skin) { hud.skin = skin; hud.invalidate(); }
+    void setHudSkin(int skin) {
+        hud.skin = skin;
+        if (skin == CameraHud.SKIN_GAME && hud.tiles == null) {
+            hud.tiles = new MapTiles(getContext(), new MapTiles.Listener() {
+                @Override public void onTile() { hud.invalidate(); }
+            });
+        }
+        hud.invalidate();
+    }
+
+    /** GPSの位置。速さが分かる間だけ、向きも変える（止まると向きがふらつくため）。 */
+    void setPosition(double lat, double lon, float bearing, boolean moving) {
+        hud.lat = lat;
+        hud.lon = lon;
+        if (moving) hud.bearing = bearing;
+        hud.invalidate();
+    }
+
+    void clearPosition() {
+        hud.lat = Double.NaN;
+        hud.invalidate();
+    }
     void setLayerAlpha(int a) { hud.layerAlpha = a; hud.invalidate(); }
 
     private Notifier notifier() {
@@ -776,6 +797,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
 
     /** AIを止めて、使っていたメモリを返す。 */
     void release() {
+        if (hud.tiles != null) hud.tiles.close();
         if (beeper != null) {
             beeper.release();
             beeper = null;

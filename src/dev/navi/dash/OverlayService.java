@@ -676,6 +676,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         pane.setShowStats(prefs.getInt(SHOW_STATS, 0) == 1);
         pane.setLayerAlpha(layerAlpha(prefs.getInt(LAYER, 0)));
         pane.setHudSkin(prefs.getInt(HUD_SKIN, 0));
+        if (last != null) pane.setPosition(last.getLatitude(), last.getLongitude(), last.getBearing(), last.hasBearing());
         pane.setApproachWarn(prefs.getInt(APPROACH, 0) == 0);
         if (trace == null) {
             java.io.File ext = getExternalFilesDir("trace");
@@ -1088,11 +1089,18 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     public void onLocationChanged(Location location) {
         last = location;
         GpsReader.read(drive, location);
+        if (pane != null) {
+            boolean moving = location.hasBearing() && location.hasSpeed() && location.getSpeed() > 1.5f;
+            pane.setPosition(location.getLatitude(), location.getLongitude(), location.getBearing(), moving);
+        }
     }
 
     @Override public void onProviderEnabled(String provider) { }
 
-    @Override public void onProviderDisabled(String provider) { last = null; }
+    @Override public void onProviderDisabled(String provider) {
+        last = null;
+        if (pane != null) pane.clearPosition();
+    }
 
     // ---- 部品 ----
 

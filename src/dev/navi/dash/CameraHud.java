@@ -66,6 +66,16 @@ class CameraHud extends View {
     static final int SKIN_STANDARD = 0, SKIN_GAME = 1;
     int skin = SKIN_STANDARD;
 
+    /** ゲーム風のミニマップの地図。GPSの位置があるときだけ敷く。 */
+    MapTiles tiles;
+    double lat = Double.NaN, lon = Double.NaN;
+    /** 進む向き（北から時計回りの度）。止まっている間は、最後の向きのまま。 */
+    float bearing;
+    /** 地図を敷いたときの、扇の先までの距離（m）。地図とそろえるため、距離はまっすぐ（平方根にしない）。 */
+    static final float MAP_REACH_M = 120;
+
+    boolean mapReady() { return skin == SKIN_GAME && tiles != null && !Double.isNaN(lat); }
+
     /** 今の見た目で使うレーダーの場所。 */
     WidgetPlace radarNow() { return skin == SKIN_GAME ? roundPlace : radarPlace; }
     /** レーダーを長押しすると、道の上にも範囲を重ねる。 */
@@ -303,6 +313,8 @@ class CameraHud extends View {
         path.reset();
         path.addCircle(cx, cy, r - 4 * d, Path.Direction.CW);
         c.clipPath(path);
+        boolean map = mapReady();
+        if (map) drawMap(c, ox, oy, reach);
         // カメラが見ている範囲（前の扇形）。
         path.reset();
         path.moveTo(ox, oy);
@@ -316,8 +328,8 @@ class CameraHud extends View {
         line.setColor(SUB);
         line.setAlpha(60);
         line.setStrokeWidth(1.2f * d);
-        for (int m : new int[] {10, 25}) {
-            float rr = reach * (float) Math.sqrt(m / Radar.MAX_M);
+        for (int m : map ? new int[] {25, 50} : new int[] {10, 25}) {
+            float rr = map ? reach * m / MAP_REACH_M : reach * (float) Math.sqrt(m / Radar.MAX_M);
             c.drawCircle(ox, oy, rr, line);
             label.setTextSize(9 * d);
             label.setTextAlign(Paint.Align.LEFT);
@@ -330,7 +342,8 @@ class CameraHud extends View {
             if (m > Radar.MAX_M || Math.abs(lane) > 1.7f) continue;
             int zone = Radar.zone(lane, m);
             float sx = lane * 3.5f, dist = (float) Math.hypot(sx, m);
-            float rr = reach * (float) Math.sqrt(Math.min(dist, Radar.MAX_M) / Radar.MAX_M);
+            float rr = map ? reach * dist / MAP_REACH_M
+                    : reach * (float) Math.sqrt(Math.min(dist, Radar.MAX_M) / Radar.MAX_M);
             float ang = (float) Math.atan2(sx, m);
             float x = ox + rr * (float) Math.sin(ang), y = oy - rr * (float) Math.cos(ang), s = 5 * d;
             cell.setColor(zone == Radar.DANGER ? RED : zone == Radar.CAUTION ? YELLOW : INK);
@@ -368,6 +381,35 @@ class CameraHud extends View {
         line.setStrokeWidth((danger || caution ? 4 : 3) * d);
         c.drawCircle(cx, cy, r - 3 * d, line);
         line.setAlpha(255);
+        if (map) {
+            // OpenStreetMap の決まり：地図を出すときは、出どころを書く。
+            label.setTextSize(8 * d);
+            label.setTextAlign(Paint.Align.CENTER);
+            label.setColor(SUB);
+            c.drawText("© OpenStreetMap", cx, cy + r - 10 * d, label);
+        }
+    }
+
+    /** 自分の位置 (ox, oy) を中心に、進む向きが上になるように地図を敷く。 */
+    private void drawMap(Canvas c, float ox, float oy, float reach) {
+        int z = MapTiles.ZOOM;
+        double k = reach / MAP_REACH_M * TileMath.metersPerPx(lat, z);
+        double px = TileMath.px(lon, z), py = TileMath.py(lat, z);
+        int save = c.save();
+        c.translate(ox, oy);
+        c.rotate(-bearing);
+        int[] r = TileMath.range(lat, lon, z, MAP_REACH_M * 1.6);
+        for (int ty = r[1]; ty <= r[3]; ty++) {
+            for (int tx = r[0]; tx <= r[2]; tx++) {
+                android.graphics.Bitmap b = tiles.get(tx, ty);
+                if (b == null) continue;
+                float l = (float) ((tx * TileMath.SIZE - px) * k), t = (float) ((ty * TileMath.SIZE - py) * k);
+                float s = (float) (TileMath.SIZE * k);
+                oval.set(l, t, l + s, t + s);
+                c.drawBitmap(b, null, oval, tiles.paint);
+            }
+        }
+        c.restoreToCount(save);
     }
 
     private void radar(Canvas c, List<Tracker.Track> tracks, float x0, float y0, float k) {
