@@ -62,8 +62,6 @@ public class SettingsActivity extends Activity {
         // ボタンは、画面の向きと同じ順（左を左、上を先）に並べる。覚える値は前と同じ。
         place.addView(choice("単体版の並び", OverlayService.SOLO_SWAP,
                 new String[] {"カメラを左", "カメラを右"}, new int[] {1, 0}));
-        place.addView(choice("メニューの横の位置", OverlayService.MENU_SIDE,
-                new String[] {"左", "右"}, new int[] {1, 0}));
         place.addView(choice("メニューの縦の位置", OverlayService.MENU_EDGE,
                 new String[] {"上", "下"}, new int[] {1, 0}));
         place.addView(choice("メニューを8秒でしまう", OverlayService.MENU_HIDE,

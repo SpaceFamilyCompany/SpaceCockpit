@@ -230,6 +230,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 Health.event("SOLO swap=" + swapped(p));
                 applyLayout();
                 applyVisibility();
+                placeMenu();
                 if (paneWindow != null && !full) {
                     int[] r = soloCamera(p);
                     WindowManager.LayoutParams lp =
@@ -667,7 +668,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
 
     private void placeMenu() {
         if (xmb == null) return;
-        xmb.setPlace(prefs.getInt(MENU_SIDE, 0) == 0, prefs.getInt(MENU_EDGE, 0) == 1);
+        // 項目と取っ手は、画面の真ん中の側に寄せる。左右を入れ替えると、一緒に反対へ移る（ハンドルの左右に合わせる）。
+        xmb.setPlace(!(state.solo() && swapped(prefs)), prefs.getInt(MENU_EDGE, 0) == 1);
         xmb.setAutoHide(prefs.getInt(MENU_HIDE, 0) == 1);
     }
 
