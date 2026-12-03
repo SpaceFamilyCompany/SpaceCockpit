@@ -9,6 +9,13 @@ class AiGate {
     /** 録画の画質を下げる800MBより先に、AIを止める（MB）。 */
     static final int KEEP = 1000, START = 1200;
     static final long REST_MS = 60000;
+    /**
+     * 空きの不足や熱が、この時間続いたら止める。AIを読み込む瞬間やカメラを開き直す瞬間の一時的な落ち込みでは止めない。
+     * CarPlayから戻った直後に一瞬だけ足りなくなり、そのあと60秒休んで「AI 休み中」が続いた（2026-12-03 18:19）。
+     * 本体が「メモリ不足」と言うときは、すぐ止める。
+     */
+    static final long HOLD_MS = 5000;
+    private long badSince = -1;
 
     private boolean on, stopped;
     private long stoppedAt;
@@ -18,7 +25,11 @@ class AiGate {
     boolean check(long now, int freeMb, boolean low, int thermal) {
         boolean safe = !low && thermal < QualityPolicy.WARM;
         if (on) {
-            if (!safe || freeMb < KEEP) {
+            boolean bad = !safe || freeMb < KEEP;
+            if (!bad) badSince = -1;
+            else if (badSince < 0) badSince = now;
+            if (bad && (low || now - badSince >= HOLD_MS)) {
+                badSince = -1;
                 on = false;
                 stopped = true;
                 stoppedAt = now;
