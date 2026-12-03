@@ -28,16 +28,20 @@ class CameraHud extends View {
         return saved >= FULL && saved <= OFF ? saved : FULL;
     }
 
-    private static final int CYAN = 0xFF4DF3FF;
-    /** バイクと自転車の色。信号の色や、進んでよいという意味ではない。 */
-    private static final int GREEN = 0xFF5CFF8A;
+    /** 色はデザイン案（2026-12-03）に合わせる。水色は自分の車と「見守り中」の印だけに使う。 */
+    private static final int CYAN = 0xFF5AD2FF;
+    /** ふだんの文字と枠（白）、補足の文字（灰）、札の下地（暗いガラス、62%）。 */
+    private static final int INK = 0xFFEAF2F8, SUB = 0xFFA9B8C6, GLASS = 0x9E0A1018, DARK = 0xFF0B0F14;
     /** レーダーの注意（黄）と危険（赤）。距離は目安なので、見た目の補助にとどめる。 */
-    private static final int YELLOW = 0xFFFFD60A, RED = 0xFFFF3B30;
+    private static final int YELLOW = 0xFFFFB020, RED = 0xFFFF4D4F;
 
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     /** 人の上の印。影を付けると黒くにじむので、影なしで描く。 */
     private final Paint cell = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** 札の文字。札の上なので影は付けない。 */
+    private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF box = new RectF();
     private final Path path = new Path();
     private final RectF oval = new RectF();
     /** 四隅の枠の線（8本 × 始点と終点）。 */
@@ -53,9 +57,9 @@ class CameraHud extends View {
     /** カメラの上に浮かぶ部品。指で動かし、2本指で大きさを変えられる。 */
     final WidgetPlace rec = new WidgetPlace("rec", 28, 28, WidgetPlace.LEFT, 4, 6),
             speed = new WidgetPlace("speed", 150, 40, WidgetPlace.LEFT, 36, 4),
-            counts = new WidgetPlace("counts", 240, 36, WidgetPlace.CENTER, 0, 0),
+            counts = new WidgetPlace("counts", 260, 44, WidgetPlace.CENTER, 0, 6),
             stats = new WidgetPlace("stats", 190, 56, WidgetPlace.RIGHT, 0, 0),
-            radarPlace = new WidgetPlace("radar", 110, 165, WidgetPlace.LEFT, 0, 40);
+            radarPlace = new WidgetPlace("radar", 118, 170, WidgetPlace.LEFT, 0, 48);
     /** 押したときに先に調べる順（小さいものを先に）。 */
     final WidgetPlace[] widgets = {rec, speed, counts, stats, radarPlace};
     /** レーダーを長押しすると、道の上にも範囲を重ねる。 */
@@ -99,6 +103,7 @@ class CameraHud extends View {
         line.setStyle(Paint.Style.STROKE);
         line.setStrokeCap(Paint.Cap.SQUARE);
         fill.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         // 映像が明るくても見えるように、影を付ける。
         fill.setShadowLayer(3 * d, 0, 0, 0xFF000000);
         // 線には影を付けない。大きさが変わる線に影を付けると、そのたびに影の画像が作られてたまり、
@@ -160,11 +165,13 @@ class CameraHud extends View {
         }
         // 下のほうはハンドルで隠れるので、数字は上に置く。
         // 見つけた数は、1つ以上あるものだけ出す（すっきりさせるため）。
-        int save = enter(c, counts, w, h, m);
-        if (aiOn && people > 0) counter(c, 40 * d, 22 * d, people, Detection.PERSON);
-        if (aiOn && bikes > 0) counter(c, 120 * d, 22 * d, bikes, Detection.BIKE);
-        if (aiOn && vehicles > 0) counter(c, 200 * d, 22 * d, vehicles, Detection.VEHICLE);
-        c.restoreToCount(save);
+        // 知らせが出ている間は、同じ場所に知らせの帯を出すので、札は隠す。
+        int save;
+        if (!noticeShown()) {
+            save = enter(c, counts, w, h, m);
+            watchChip(c, people, bikes, vehicles);
+            c.restoreToCount(save);
+        }
         if (showStats) {
             save = enter(c, stats, w, h, m);
             stats(c, (stats.baseW - 4) * d, 14 * d);
@@ -196,12 +203,7 @@ class CameraHud extends View {
         return k + 4;
     }
 
-    private static int color(int kind) {
-        // 人は、いちばん大事な種類として赤で出す（標識も、読めるようになったら同じ赤にする）。
-        return kind == Detection.PERSON ? RED : kind == Detection.BIKE ? GREEN : CYAN;
-    }
-
-    /** 見つけた形に合わせた枠。大きい枠が縮んで合い、そのあとは点滅も回転もしない。文字は出さない。 */
+    /** 見つけた形に合わせた枠。大きい枠が縮んで合い、そのあとは点滅も回転もしない。注意・危険のものだけ、距離の札を付ける。 */
     private void target(Canvas c, Tracker.Track t, long age, long unseen, float w, float h) {
         float l = t.left * w, r = t.right * w, top = t.top * h, b = t.bottom * h;
         float cx = (l + r) / 2, cy = (top + b) / 2;
@@ -218,10 +220,13 @@ class CameraHud extends View {
 
         float fade = Math.max(0, Math.min(1, (unseen - FRESH_MS) / (float) FADE_MS));
         int alpha = Math.round(255 * (1 - fade * (1 - FAINT)));
-        line.setColor(color(t.kind));
-        line.setAlpha(alpha);
+        int zone = Radar.zone(t);
+        int tint = zone == Radar.DANGER ? RED : zone == Radar.CAUTION ? YELLOW : INK;
+        line.setColor(tint);
+        // ふだんは薄い白の角だけ。注意・危険のときだけ色を付けて太くする。
+        line.setAlpha(zone == Radar.CLEAR ? Math.round(alpha * 0.7f) : alpha);
         boolean small = Math.max(hw, hh) < 22 * d;
-        line.setStrokeWidth((marked ? 3f : small ? 1.5f : 2.2f) * d);
+        line.setStrokeWidth((zone == Radar.DANGER ? 4f : zone == Radar.CAUTION ? 3f : small ? 1.5f : 2f) * d);
 
         // 四隅だけの枠。遠くの小さいものは、短い線だけにする。
         float corner = Math.max(4 * d, Math.min(Math.min(hw, hh) * 0.55f, 20 * d));
@@ -254,39 +259,18 @@ class CameraHud extends View {
             path.lineTo(cx - 5 * d, y - 8 * d);
             path.lineTo(cx + 5 * d, y - 8 * d);
             path.close();
-            cell.setColor(color(t.kind));
+            cell.setColor(tint);
             cell.setAlpha(alpha);
             c.drawPath(path, cell);
+        }
+        // 注意・危険のものには、距離の札を付ける（人は「人 7m」）。
+        if (zone != Radar.CLEAR && LockOn.locked(age)) {
+            String text = String.format(Locale.US, "%s%.0fm", person ? "人 " : "", Radar.meters(t.bottom));
+            pill(c, text, cx - hw, cy - hh - 10 * d, tint, zone == Radar.DANGER ? 0xFFFFFFFF : DARK);
         }
         line.setAlpha(255);
     }
 
-    /** 見つけた数。AIが止まっているときは 0 ではなく「--」にする。数えられなかったものもある。 */
-    private void counter(Canvas c, float x, float y, int count, int kind) {
-        fill.setColor(color(kind));
-        float ix = x - 16 * d;
-        if (kind == Detection.BIKE) {
-            line.setColor(GREEN);
-            line.setStrokeWidth(2 * d);
-            c.drawCircle(ix - 7 * d, y + 3 * d, 5 * d, line);
-            c.drawCircle(ix + 7 * d, y + 3 * d, 5 * d, line);
-            c.drawLine(ix - 7 * d, y + 3 * d, ix, y - 6 * d, line);
-            c.drawLine(ix, y - 6 * d, ix + 7 * d, y + 3 * d, line);
-            c.drawLine(ix, y - 6 * d, ix + 5 * d, y - 9 * d, line);
-        } else if (kind == Detection.PERSON) {
-            c.drawCircle(ix, y - 8 * d, 4 * d, fill);
-            oval.set(ix - 6 * d, y - 3 * d, ix + 6 * d, y + 15 * d);
-            c.drawArc(oval, 180, 180, true, fill);
-        } else {
-            c.drawRect(ix - 10 * d, y - 3 * d, ix + 10 * d, y + 4 * d, fill);
-            c.drawRect(ix - 6 * d, y - 9 * d, ix + 6 * d, y - 3 * d, fill);
-            c.drawCircle(ix - 6 * d, y + 5 * d, 3 * d, fill);
-            c.drawCircle(ix + 6 * d, y + 5 * d, 3 * d, fill);
-        }
-        fill.setTextSize(24 * d);
-        fill.setTextAlign(Paint.Align.LEFT);
-        c.drawText(count < 0 ? "--" : String.valueOf(count), x + 2 * d, y + 8 * d, fill);
-    }
 
     /**
      * 左上の小さなレーダー。要（ox, oy）が自分の車で、上が前。見つけたものを、向きとおおよその遠さで点にする。
@@ -299,9 +283,12 @@ class CameraHud extends View {
     private void radar(Canvas c, List<Tracker.Track> tracks, float x0, float y0, float k) {
         float pw = radarPlace.baseW * d * k, ph = radarPlace.baseH * d * k;
         oval.set(x0, y0, x0 + pw, y0 + ph);
-        cell.setColor(0xFF000000);
-        cell.setAlpha(100);
-        c.drawRoundRect(oval, 10 * d, 10 * d, cell);
+        cell.setColor(GLASS);
+        c.drawRoundRect(oval, 16 * d * k, 16 * d * k, cell);
+        line.setColor(INK);
+        line.setAlpha(30);
+        line.setStrokeWidth(1 * d);
+        c.drawRoundRect(oval, 16 * d * k, 16 * d * k, line);
         float laneW = pw / 3.4f, cx = x0 + pw / 2, base = y0 + ph - 14 * d * k, top = y0 + 8 * d * k;
         boolean caution = false, danger = false;
         for (Tracker.Track t : tracks) {
@@ -314,23 +301,19 @@ class CameraHud extends View {
         zoneRect(c, cx - Radar.SIDE_HALF * laneW, ly(Radar.SIDE_M, base, top), cx + Radar.SIDE_HALF * laneW, base, YELLOW, caution);
         zoneRect(c, cx - Radar.OWN_HALF * laneW, ly(Radar.DANGER_M, base, top), cx + Radar.OWN_HALF * laneW, base, RED, danger);
         // 車線の線（破線）と、距離の目盛り。
-        line.setColor(0xFFFFFFFF);
+        line.setColor(INK);
         line.setAlpha(90);
         line.setStrokeWidth(1.5f * d);
         for (float lane : new float[] {-1.5f, -0.5f, 0.5f, 1.5f}) {
             float x = cx + lane * laneW;
             for (float m = 0; m < Radar.MAX_M; m += 2.5f) c.drawLine(x, ly(m, base, top), x, ly(m + 1.3f, base, top), line);
         }
-        line.setColor(CYAN);
-        line.setAlpha(80);
-        line.setStrokeWidth(1 * d);
-        fill.setTextSize(9 * d * k);
-        fill.setTextAlign(Paint.Align.LEFT);
-        fill.setColor(CYAN);
-        for (int m : new int[] {10, 25, 50}) {
-            float y = ly(m, base, top);
-            c.drawLine(x0 + 4 * d, y, x0 + pw - 4 * d, y, line);
-            c.drawText(m + "m", x0 + 3 * d, y - 2 * d, fill);
+        // 距離の目盛りは、文字だけ（線は引かない）。
+        label.setTextSize(9 * d * k);
+        label.setTextAlign(Paint.Align.LEFT);
+        label.setColor(SUB);
+        for (int m : new int[] {10, 25}) {
+            c.drawText(m + "m", x0 + 4 * d * k, ly(m, base, top) - 3 * d, label);
         }
         line.setAlpha(255);
         // 自分の車。道に重ねているときは、覚えた車線の中のずれも見せる（軌道）。
@@ -349,7 +332,7 @@ class CameraHud extends View {
             if (m > Radar.MAX_M || Math.abs(lane) > 1.7f) continue;
             int zone = Radar.zone(lane, m);
             float x = cx + lane * laneW, y = ly(m, base, top), s = 6 * d * k;
-            cell.setColor(zone == Radar.DANGER ? RED : zone == Radar.CAUTION ? YELLOW : color(t.kind));
+            cell.setColor(zone == Radar.DANGER ? RED : zone == Radar.CAUTION ? YELLOW : SUB);
             cell.setAlpha(255);
             if (t.kind == Detection.VEHICLE) {
                 oval.set(x - s, y - s * 1.6f, x + s, y + s * 1.6f);
@@ -383,20 +366,126 @@ class CameraHud extends View {
     }
 
     /** 知らせの短い文字（危険は赤、注意は黄、ほかは水色）。 */
+    private boolean noticeShown() {
+        return notice != null && SystemClock.elapsedRealtime() <= noticeUntil;
+    }
+
+    /** 知らせの帯。上の真ん中に、注意は黄、危険は赤で出す（デザイン案「注意」「危険」）。 */
     private void noticeBanner(Canvas c, float w, float h) {
         long now = SystemClock.elapsedRealtime();
-        if (notice == null || now > noticeUntil) return;
+        if (!noticeShown()) return;
         int color = noticeKind >= Notifier.DANGER ? RED : noticeKind == Notifier.CAUTION ? YELLOW : CYAN;
-        fill.setTextSize(20 * d);
-        fill.setTextAlign(Paint.Align.LEFT);
-        float tw = fill.measureText(notice), y = h * 0.62f;
-        oval.set(w / 2 - tw / 2 - 14 * d, y - 26 * d, w / 2 + tw / 2 + 14 * d, y + 10 * d);
+        String sub = noticeSub();
+        label.setTextAlign(Paint.Align.LEFT);
+        label.setTextSize(22 * d);
+        float tw = label.measureText(notice);
+        label.setTextSize(14 * d);
+        float sw = sub == null ? 0 : label.measureText(sub);
+        float icon = 26 * d, pad = 16 * d, gap = 14 * d;
+        float bw = pad + icon + gap + Math.max(tw, sw) + pad + 6 * d, bh = sub == null ? 52 * d : 64 * d;
+        float x = (w - bw) / 2, y = 14 * d;
+        box.set(x, y, x + bw, y + bh);
+        cell.setColor(0x59000000);
+        c.drawRoundRect(box.left, box.top + 6 * d, box.right, box.bottom + 8 * d, 20 * d, 20 * d, cell);
         cell.setColor(color);
-        cell.setAlpha(210);
-        c.drawRoundRect(oval, 12 * d, 12 * d, cell);
-        fill.setColor(0xFF000000);
-        c.drawText(notice, w / 2 - tw / 2, y, fill);
+        c.drawRoundRect(box, 18 * d, 18 * d, cell);
+        warnIcon(c, x + pad, y + bh / 2 - icon / 2, icon);
+        float tx = x + pad + icon + gap;
+        label.setColor(DARK);
+        label.setTextSize(22 * d);
+        if (sub == null) {
+            c.drawText(notice, tx, y + bh / 2 + 8 * d, label);
+        } else {
+            c.drawText(notice, tx, y + 30 * d, label);
+            label.setTextSize(14 * d);
+            label.setAlpha(217);
+            c.drawText(sub, tx, y + 52 * d, label);
+            label.setAlpha(255);
+        }
         postInvalidateDelayed(noticeUntil - now + 20);
+    }
+
+    /** 帯の2行目。車線のずれか、自分の車線でいちばん近いものの距離。分からなければ出さない。 */
+    private String noticeSub() {
+        if (notice.contains("車線") || notice.contains("寄って")) {
+            if (Float.isNaN(laneOffset)) return null;
+            return String.format(Locale.JAPAN, "覚えた車線から %.1f車線", Math.abs(laneOffset));
+        }
+        float near = Float.NaN;
+        for (Tracker.Track t : tracker.confirmedNow()) {
+            if (Radar.zone(t) == Radar.CLEAR) continue;
+            float mm = Radar.meters(t.bottom);
+            if (Float.isNaN(near) || mm < near) near = mm;
+        }
+        return Float.isNaN(near) ? null : String.format(Locale.JAPAN, "自分の車線・約%.0fm", near);
+    }
+
+    /** 三角に「!」の印（帯の色の上に、暗い線で描く）。 */
+    private void warnIcon(Canvas c, float x, float y, float s) {
+        line.setColor(DARK);
+        line.setAlpha(255);
+        line.setStrokeWidth(2.4f * d * s / (26 * d));
+        line.setStrokeJoin(Paint.Join.ROUND);
+        line.setStrokeCap(Paint.Cap.ROUND);
+        path.reset();
+        path.moveTo(x + s * 0.5f, y + s * 0.12f);
+        path.lineTo(x + s * 0.1f, y + s * 0.84f);
+        path.lineTo(x + s * 0.9f, y + s * 0.84f);
+        path.close();
+        c.drawPath(path, line);
+        c.drawLine(x + s * 0.5f, y + s * 0.42f, x + s * 0.5f, y + s * 0.6f, line);
+        c.drawPoint(x + s * 0.5f, y + s * 0.73f, line);
+        line.setStrokeCap(Paint.Cap.SQUARE);
+        line.setStrokeJoin(Paint.Join.MITER);
+    }
+
+    /** 「AI 見守り中」の札。見つけたものがあれば、その数を灰色で添える。 */
+    private void watchChip(Canvas c, int people, int bikes, int vehicles) {
+        String main = aiOn ? "AI 見守り中" : "AI 休み中";
+        StringBuilder sb = new StringBuilder();
+        if (aiOn) {
+            if (people > 0) sb.append("人 ").append(people);
+            if (bikes > 0) sb.append(sb.length() > 0 ? "・" : "").append("バイク ").append(bikes);
+            if (vehicles > 0) sb.append(sb.length() > 0 ? "・" : "").append(people + bikes > 0 ? "車 " + vehicles : "前に車 " + vehicles + "台");
+        }
+        String sub = sb.toString();
+        label.setTextAlign(Paint.Align.LEFT);
+        label.setTextSize(15 * d);
+        float mw = label.measureText(main), sw = sub.isEmpty() ? 0 : label.measureText(sub) + 10 * d;
+        float cw = 16 * d + 9 * d + 10 * d + mw + sw + 16 * d, ch = 36 * d;
+        float x = (counts.baseW * d - cw) / 2, y = (counts.baseH * d - ch) / 2;
+        box.set(x, y, x + cw, y + ch);
+        cell.setColor(GLASS);
+        c.drawRoundRect(box, ch / 2, ch / 2, cell);
+        line.setColor(INK);
+        line.setAlpha(36);
+        line.setStrokeWidth(1 * d);
+        c.drawRoundRect(box, ch / 2, ch / 2, line);
+        float dx = x + 16 * d + 4.5f * d, dy = y + ch / 2;
+        cell.setColor(aiOn ? CYAN : SUB);
+        cell.setAlpha(46);
+        c.drawCircle(dx, dy, 8.5f * d, cell);
+        cell.setAlpha(255);
+        c.drawCircle(dx, dy, 4.5f * d, cell);
+        float tx = x + 16 * d + 9 * d + 10 * d, ty = dy + 5.5f * d;
+        label.setColor(INK);
+        c.drawText(main, tx, ty, label);
+        if (!sub.isEmpty()) {
+            label.setColor(SUB);
+            c.drawText(sub, tx + mw + 10 * d, ty, label);
+        }
+    }
+
+    /** 丸い札（距離など）。左下の角を (x, bottom) に置く。 */
+    private void pill(Canvas c, String text, float x, float bottom, int bg, int fg) {
+        label.setTextAlign(Paint.Align.LEFT);
+        label.setTextSize(14 * d);
+        float tw = label.measureText(text), ph = 24 * d;
+        box.set(x, bottom - ph, x + tw + 20 * d, bottom);
+        cell.setColor(bg);
+        c.drawRoundRect(box, ph / 2, ph / 2, cell);
+        label.setColor(fg);
+        c.drawText(text, x + 10 * d, bottom - 7 * d, label);
     }
 
     /** 基準の行の位置 x から、行0.66〜0.86の線を描く。side は左が-1、右が1（下ほど外へ）。 */
@@ -419,15 +508,16 @@ class CameraHud extends View {
     }
 
     private void zoneRect(Canvas c, float l, float t, float r, float b, int color, boolean hit) {
-        if (hit) {
-            cell.setColor(color);
-            cell.setAlpha(color == RED ? 110 : 70);
-            c.drawRect(l, t, r, b, cell);
-        }
+        // 何も入っていないときは描かない（デザイン案：色は危ないときだけ）。
+        if (!hit) return;
+        box.set(l, t, r, b);
+        cell.setColor(color);
+        cell.setAlpha(color == RED ? 90 : 72);
+        c.drawRoundRect(box, 4 * d, 4 * d, cell);
         line.setColor(color);
-        line.setAlpha(hit ? 240 : 170);
-        line.setStrokeWidth((hit ? 2.5f : 1.5f) * d);
-        c.drawRect(l, t, r, b, line);
+        line.setAlpha(255);
+        line.setStrokeWidth(1.5f * d);
+        c.drawRoundRect(box, 4 * d, 4 * d, line);
     }
 
     /**

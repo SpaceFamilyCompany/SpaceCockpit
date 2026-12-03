@@ -452,7 +452,14 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         // はみ出しの知らせは、道に範囲を重ねている（レーダーの全画面）ときだけ出す。所長の決定（2026-12-03）。
         if (shown == 0 || !hud.radarFull) return;
         notifier().post(Notifier.CAUTION, "lane",
-                shown >= Alarm.WARNING ? "車線をはみ出しています" : "車線に寄っています", now);
+                laneText(shown >= Alarm.WARNING, hud.laneOffset), now);
+    }
+
+    /** 寄った向きが分かれば「右に寄っています」のように言う（デザイン案「車線の記憶」）。 */
+    static String laneText(boolean over, float offset) {
+        if (Float.isNaN(offset) || offset == 0) return over ? "車線をはみ出しています" : "車線に寄っています";
+        String side = offset > 0 ? "右" : "左";
+        return over ? side + "にはみ出しています" : side + "に寄っています";
     }
 
     void setHud(int mode) {
