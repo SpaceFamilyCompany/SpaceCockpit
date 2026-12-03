@@ -29,24 +29,28 @@ final class Radar {
 
     private Radar() { }
 
-    /** 画面の割合 → 録画の割合：x = 画面x × sx + ox、y = 画面y × sy。最初は同じ（テストと録画の解析）。 */
-    private static float sx = 1, ox = 0, sy = 1;
+    /** 画面の割合 → 録画の割合：x = 画面x × sx + ox、y = 画面y × sy + oy。最初は同じ（テストと録画の解析）。 */
+    private static float sx = 1, ox = 0, sy = 1, oy = 0;
 
     /** カメラの画面の大きさが決まったときに呼ぶ。vw×vh の画面に、frameW×frameH の映像を、上と横の真ん中をそろえて出している。 */
-    static void view(float vw, float vh, float frameW, float frameH) {
+    static void view(float vw, float vh, float frameW, float frameH) { view(vw, vh, frameW, frameH, 0); }
+
+    /** top は、画面の上端より上に隠れている映像の高さ（映像の画素）。下をそろえて出すときに使う。 */
+    static void view(float vw, float vh, float frameW, float frameH, float top) {
         if (vw <= 0 || vh <= 0 || frameW <= 0 || frameH <= 0) return;
         sx = vw / frameW;
         ox = (frameW - vw) / 2 / frameW;
         sy = vh / frameH;
+        oy = top / frameH;
     }
 
     /** 録画の割合に戻す前の状態（テスト用）。 */
-    static void resetView() { sx = 1; ox = 0; sy = 1; }
+    static void resetView() { sx = 1; ox = 0; sy = 1; oy = 0; }
 
     static float frameX(float viewX) { return viewX * sx + ox; }
-    static float frameY(float viewY) { return viewY * sy; }
+    static float frameY(float viewY) { return viewY * sy + oy; }
     static float viewX(float frameX) { return (frameX - ox) / sx; }
-    static float viewY(float frameY) { return frameY / sy; }
+    static float viewY(float frameY) { return (frameY - oy) / sy; }
 
     /** 足元の高さ（映像の上からの割合）から、距離（m）。地平線より上は MAX_M より遠い。 */
     static float meters(float bottom) {

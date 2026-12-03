@@ -500,7 +500,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
 
     /** 映像全体を幅480・高さ270に直したときの y の行を、画面の映像から取る（灰色）。見えない行は null。 */
     private int[] sampleRow(int y270, int[] out, float vw, float vh) {
-        float yv = y270 / 270f * frameH;
+        float yv = y270 / 270f * frameH - frameTop;
         int yr = Math.round(yv * RAW_H / vh);
         if (yr < 0 || yr >= RAW_H) return null;
         raw.getPixels(laneRow, 0, RAW_W, 0, yr, RAW_W, 1);
@@ -552,7 +552,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         hud.stopped = still;
         // HUDに、覚えた車線と今見えている線を渡す（映像の表示の割合に直す）。
         float sx = frameW / LaneWatch.W, off = (frameW - vw) / 2;
-        hud.laneRefY = LaneWatch.REF_ROW * frameH / vh;
+        hud.laneRefY = (LaneWatch.REF_ROW * frameH - frameTop) / vh;
         hud.laneSlope = 2.2f * sx / (frameH / 270f) * vh / vw;
         hud.memLeft = (lane.left() * sx - off) / vw;
         hud.memRight = (lane.right() * sx - off) / vw;
@@ -621,6 +621,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     private boolean rightNext;
     /** 画面の中での、映像全体の大きさ。上はそろい、左右と下は枠からはみ出すことがある。 */
     private float frameW, frameH;
+    /** 画面の上端より上に隠れている映像の高さ（映像の画素）。 */
+    private float frameTop;
     private final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Matrix toInput = new Matrix();
     private Detector detector;
@@ -721,7 +723,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         float k = SignalDecoder.INPUT / (frameW * 2 / 3);
         toInput.setScale((float) video.getWidth() / RAW_W, (float) video.getHeight() / RAW_H);
         toInput.postConcat(video.getTransform(null));
-        toInput.postTranslate(-((video.getWidth() - frameW) / 2 + frameW / 6), 0);
+        toInput.postTranslate(-((video.getWidth() - frameW) / 2 + frameW / 6), frameTop);
         toInput.postScale(k, k);
         signalCanvas.drawColor(0xFF727272);
         signalCanvas.save();
@@ -878,15 +880,18 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         float shownW = side ? pw : ph, shownH = side ? ph : pw;
         float scale = Math.max(vw / shownW, vh / (shownH * KEEP));
         m.postScale(scale, scale, cx, cy);
+        // 下の文字の上の線（KEEP）を枠の下にそろえる。全画面で横長になると、上が切れて道がよく見える
+        // （所長の希望、2026-12-03。前は上をそろえていて、全画面では空ばかり映った）。ふだんの大きさでは、前と同じ。
+        float top = Math.max(0, shownH * scale * KEEP - vh);
         if (target == video) {
             frameW = shownW * scale;
             frameH = shownH * scale;
+            frameTop = top;
             // 距離のものさしは録画全体の割合なので、画面との対応を教える。
-            Radar.view(vw, vh, frameW, frameH);
+            Radar.view(vw, vh, frameW, frameH, top);
         }
         if (target == cabin && cabinFlip) m.postRotate(180, cx, cy);
-        // 上をそろえて、文字のある下の部分を枠の外に出す。
-        m.postTranslate(0, (shownH * scale - vh) / 2);
+        m.postTranslate(0, (shownH * scale - vh) / 2 - top);
         if (target == cabin) {
             cabinBase.set(m);
             settled = false;

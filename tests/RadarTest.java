@@ -36,6 +36,13 @@ public class RadarTest {
         float viewCenter = (Radar.CENTER_X * fw - (fw - vw) / 2) / vw;
         check("画面の真ん中寄りの自分の車線は、車線0", Math.abs(Radar.lane(viewCenter, viewBottom30)) < 1e-3);
         check("道に重ねる横の位置も、画面の割合", Math.abs(Radar.xAt(0, 30) - viewCenter) < 1e-4);
+        // 全画面：映像の上 top 画素が隠れて、下がそろう。
+        float tw = 1920, th = 720, tfw = 1920, tfh = 1080, top = tfh * 0.92f - th;
+        Radar.view(tw, th, tfw, tfh, top);
+        float vb = (frameBottom30 * tfh - top) / th;
+        check("上が隠れていても、録画で30mのものは30m", Math.abs(Radar.meters(vb) - 30) < 0.1f);
+        check("上が隠れていても、道に重ねる高さが合う", Math.abs(Radar.rowAt(30) - vb) < 1e-4);
+        check("画面の下の端は、録画の下の文字の上の線", Math.abs(Radar.frameY(1) - 0.92f) < 1e-4);
         Radar.resetView();
         System.out.println(n + "項目すべて合格");
     }
