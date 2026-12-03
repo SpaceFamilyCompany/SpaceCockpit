@@ -69,6 +69,8 @@ public class SettingsActivity extends Activity {
         place.addView(choice("車内カメラの向き", OverlayService.CABIN_ORIENT,
                 new String[] {"自動", "そのまま", "上下逆"}, new int[] {0, 1, 2}));
         place.addView(label("「自動」は、開いてから約20秒で、AIが向きを決めます", 15, skin.sub));
+        place.addView(choice("車線のはみ出しの音（補助）", OverlayService.LANE_WARN,
+                new String[] {"鳴らす", "鳴らさない"}, new int[] {0, 1}));
         right.addView(place, below2);
         row.addView(right, card());
         page.addView(row);

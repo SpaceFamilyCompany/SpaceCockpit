@@ -251,6 +251,41 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
     }
 
     /** 設定の画面で選んだ表示に変える。映像を押しても変わらない（間違って消さないため）。 */
+    /** 車線のはみ出しの知らせ（補助）。設定で切れる。 */
+    private final LaneWatch lane = new LaneWatch();
+    private Beeper beeper;
+    private boolean laneOn = true;
+    private final int[] laneRow = new int[RAW_W];
+    private final int[][] laneRows = new int[LaneWatch.ROWS.length][];
+
+    void setLaneWarn(boolean on) { laneOn = on; }
+
+    /** 前のカメラの映像（raw）から、車線を調べる行を、幅480・高さ270の位置に直して取り出す。 */
+    private void checkLane(long now) {
+        if (!laneOn || frameW <= 0 || frameH <= 0) return;
+        float vw = video.getWidth(), vh = video.getHeight();
+        if (vw <= 0 || vh <= 0) return;
+        for (int i = 0; i < LaneWatch.ROWS.length; i++) {
+            float yv = LaneWatch.ROWS[i] / 270f * frameH;
+            int yr = Math.round(yv * RAW_H / vh);
+            if (yr < 0 || yr >= RAW_H) { laneRows[i] = null; continue; }
+            raw.getPixels(laneRow, 0, RAW_W, 0, yr, RAW_W, 1);
+            int[] out = laneRows[i] != null ? laneRows[i] : new int[LaneWatch.W];
+            for (int x = 0; x < LaneWatch.W; x++) {
+                float xv = x / (float) LaneWatch.W * frameW - (frameW - vw) / 2;
+                int xr = Math.round(xv * RAW_W / vw);
+                if (xr < 0 || xr >= RAW_W) { out[x] = 0; continue; }
+                int p = laneRow[xr];
+                out[x] = ((p >> 16 & 255) * 77 + (p >> 8 & 255) * 150 + (p & 255) * 29) >> 8;
+            }
+            laneRows[i] = out;
+        }
+        int level = lane.step(laneRows);
+        if (level == 0) return;
+        if (beeper == null) beeper = new Beeper(new android.os.Handler(android.os.Looper.getMainLooper()));
+        beeper.warn(level, now);
+    }
+
     void setHud(int mode) {
         hud.mode = mode;
         hud.invalidate();
@@ -315,6 +350,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                     detector.submitCat(catInput, at);
                 } else if (road) {
                     video.getBitmap(raw);
+                    checkLane(at);
                     if (pace.signalTurn() && frameW > 0) {
                     drawSignals();
                     detector.submitSignals(signals, at);
@@ -461,6 +497,10 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
 
     /** AIを止めて、使っていたメモリを返す。 */
     void release() {
+        if (beeper != null) {
+            beeper.release();
+            beeper = null;
+        }
         removeCallbacks(look);
         if (detector != null) detector.close();
         detector = null;

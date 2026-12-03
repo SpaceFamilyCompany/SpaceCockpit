@@ -112,7 +112,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             CABIN_FLIP = "cabinFlip";
     /** 設定の画面で選ぶ。メニューは 0=右・1=左、0=下・1=上。車内の向きは 0=自動・1=そのまま・2=上下逆。 */
     static final String MENU_SIDE = "menuSide", MENU_EDGE = "menuEdge", CABIN_ORIENT = "cabinOrient",
-            MENU_HIDE = "menuHide";
+            MENU_HIDE = "menuHide", LANE_WARN = "laneWarn";
     private final Runnable retryCabin = new Runnable() {
         @Override public void run() { refreshCabin(); }
     };
@@ -243,6 +243,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                 }
             }
             if (CABIN_ORIENT.equals(key)) applyOrient();
+            if (LANE_WARN.equals(key) && pane != null) pane.setLaneWarn(p.getInt(key, 0) == 0);
             if (CameraHud.KEY.equals(key)) {
                 Health.event("HUD mode=" + CameraHud.mode(p));
                 if (pane != null) pane.setHud(CameraHud.mode(p));
@@ -611,6 +612,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         });
         pane.setState(null, "カメラを開いています…");
         pane.setCabinFlip(prefs.getBoolean(CABIN_FLIP, false));
+        pane.setLaneWarn(prefs.getInt(LANE_WARN, 0) == 0);
         if (prefs.getInt(CABIN_ORIENT, 0) != 0) pane.stopUpright();
         paneWindow = new OwnLayout(this, touches);
         paneWindow.addView(pane, new LinearLayout.LayoutParams(FILL, FILL));
