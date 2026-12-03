@@ -232,9 +232,14 @@ class CameraHud extends View {
      */
     private void radar(Canvas c, List<Tracker.Track> tracks, float ox, float oy, float r) {
         float half = Radar.HALF_DEG;
-        line.setStrokeWidth(1.2f * d);
+        // 明るい空の上でも見えるように、扇の下を暗くし、線を濃くする。
+        oval.set(ox - r, oy - r, ox + r, oy + r);
+        cell.setColor(0xFF000000);
+        cell.setAlpha(110);
+        c.drawArc(oval, -90 - half, 2 * half, true, cell);
+        line.setStrokeWidth(1.8f * d);
         line.setColor(CYAN);
-        line.setAlpha(90);
+        line.setAlpha(200);
         for (float k : new float[] {0.5f, 1f}) {
             oval.set(ox - r * k, oy - r * k, ox + r * k, oy + r * k);
             c.drawArc(oval, -90 - half, 2 * half, false, line);
