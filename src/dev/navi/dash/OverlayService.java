@@ -1285,7 +1285,8 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         set(updateTitle, "更新しています… 少しのあいだ画面が消えます");
         updateGo.setEnabled(false);
         final File apk = updateApk;
-        courier.execute(new Runnable() {
+        // 送りものと同じ順番待ちに入れると、大きい動画を送っている間ずっと待たされた（2.13.7）。自分の道で、すぐ始める。
+        new Thread(new Runnable() {
             @Override public void run() {
                 try {
                     AppUpdater.install(OverlayService.this, apk);
@@ -1296,7 +1297,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                     });
                 }
             }
-        });
+        }, "app-update").start();
     }
 
     private void readHealth() {
