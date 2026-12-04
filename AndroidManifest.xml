@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.navi.dash" android:versionCode="130" android:versionName="2.13.8">
+    package="dev.navi.dash" android:versionCode="132" android:versionName="2.14.0">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="31" />
     <!-- 通信は、天気の取得、放送局のページ、Googleカレンダーの予定の読み込み（連携したときだけ）、
          ゲーム風のミニマップの地図（OpenStreetMap のタイル。番号から約600m四方の場所が相手に分かる）に使う。
@@ -26,8 +26,9 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
-    <!-- testOnly：PINを忘れても、adb だけで端末管理者を外せるようにする（dpm remove-active-admin）。入れるときは install -t。 -->
-    <application android:networkSecurityConfig="@xml/network_security_config" android:testOnly="true" android:name=".DashApp" android:label="ダッシュボードOS" android:icon="@mipmap/dash" android:allowBackup="false" android:extractNativeLibs="true"
+    <!-- testOnly は外した（所長の決定、2026-12-04）：付けていると、画面の［更新する］での入れ替えを Android が断る（INSTALL_FAILED_TEST_ONLY）。
+         専用機をやめるときは、左上を7回押して PIN →「専用機をやめる」。PIN を忘れたら、初期化しかない。 -->
+    <application android:networkSecurityConfig="@xml/network_security_config" android:name=".DashApp" android:label="ダッシュボードOS" android:icon="@mipmap/dash" android:allowBackup="false" android:extractNativeLibs="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true"
             android:resizeableActivity="true" android:launchMode="singleTask"

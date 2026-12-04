@@ -85,6 +85,7 @@ public final class AppUpdater {
             int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             Health.event("UPDATE status=" + status + " " + msg);
+            if (status != PackageInstaller.STATUS_SUCCESS) OverlayService.updateFailed(msg);
         }
     }
 

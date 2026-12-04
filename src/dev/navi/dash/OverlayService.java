@@ -1271,6 +1271,20 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (updateCard != null) updateCard.setVisibility(View.GONE);
     }
 
+    /** 入れ替えに失敗した（AppUpdater.Result から）。カードに理由を出して、もう一度押せるようにする。 */
+    static void updateFailed(final String why) {
+        final OverlayService s = running;
+        if (s == null) return;
+        s.handler.post(new Runnable() {
+            @Override public void run() {
+                if (s.updateTitle == null) return;
+                s.set(s.updateTitle, "更新できませんでした（" + (why == null ? "理由不明" : why.split(":")[0]) + "）");
+                s.updateGo.setEnabled(true);
+                s.updateGo.setText("もう一度");
+            }
+        });
+    }
+
     private void startUpdate() {
         boolean parked = pane == null || pane.stopped();
         Health.event("UPDATE tap parked=" + parked + " apk=" + (updateApk != null));
