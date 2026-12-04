@@ -1225,8 +1225,47 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     private static final String OVERPASS = "https://overpass-api.de/api/interpreter?data=";
     private static final String AGENT = "SpaceCockpit-navi/3 (personal in-car display; dev.navi.dash)";
 
-    /** 速く走っているときだけ、400m か 90秒ごとに、近くの道を OpenStreetMap で調べる。 */
+    /** SDカード（なければ本体）の maps/jp-motorway.bin。あればネットを使わずに引く。 */
+    private volatile OfflineLimits offline;
+    private boolean offlineTried;
+
+    private void loadOffline() {
+        if (offlineTried) return;
+        offlineTried = true;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                for (java.io.File dir : getExternalFilesDirs("maps")) {
+                    if (dir == null) continue;
+                    java.io.File f = new java.io.File(dir, "jp-motorway.bin");
+                    if (!f.isFile()) continue;
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                        offline = OfflineLimits.read(in);
+                        Health.event("LIMIT offline " + offline.size() + " lines from " + f);
+                        return;
+                    } catch (Exception e) {
+                        Health.event("LIMIT offline failed " + e.getClass().getSimpleName());
+                    }
+                }
+            }
+        }, "motorway-load").start();
+    }
+
+    private void showLimit(SpeedLimit.Result result) {
+        if (result.kmh != limitNow.kmh || result.assumed != limitNow.assumed) {
+            Health.event("LIMIT " + result.kmh + (result.assumed ? " assumed" : ""));
+        }
+        limitNow = result;
+        if (pane != null) pane.setLimit(result.kmh, result.assumed);
+    }
+
+    /** 速く走っているときだけ、400m か 90秒ごとに、近くの道を調べる。手元のデータがあればそれで、なければ OpenStreetMap に聞く。 */
     private void checkLimit(Location l) {
+        loadOffline();
+        if (offline != null && l.hasSpeed() && l.getSpeed() * 3.6 >= 60) {
+            // 手元なら軽いので、毎回引く。
+            showLimit(offline.lookup(l.getLatitude(), l.getLongitude()));
+            return;
+        }
         if (limitBusy || !l.hasSpeed()) return;
         long now = SystemClock.elapsedRealtime();
         boolean never = Double.isNaN(limitLat);
@@ -1250,11 +1289,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                     @Override public void run() {
                         limitBusy = false;
                         if (result == null) return;   // 失敗したら、前の値のまま
-                        if (result.kmh != limitNow.kmh || result.assumed != limitNow.assumed) {
-                            Health.event("LIMIT " + result.kmh + (result.assumed ? " assumed" : ""));
-                        }
-                        limitNow = result;
-                        if (pane != null) pane.setLimit(result.kmh, result.assumed);
+                        showLimit(result);
                     }
                 });
             }
