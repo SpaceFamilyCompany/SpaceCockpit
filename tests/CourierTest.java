@@ -67,7 +67,8 @@ public class CourierTest {
             System.out.println("（受け取り口のテストは、HUB_TEST_URL がないので飛ばした）");
         }
 
-        // 上限を超えたら古い場面から捨てる（トムくんは捨てない）。
+        // 上限を超えたら古い場面から捨てる（トムくんは捨てない）。上の仕事は片付けてから。
+        for (Courier.Job j : Courier.jobs(box)) Courier.done(j);
         for (int i = 0; i < 3; i++) {
             File c = make(box, "c" + i + ".mp4", 1000);
             Courier.addJob(box, c, Courier.EVENT, "event-" + i + ".mp4", true);
