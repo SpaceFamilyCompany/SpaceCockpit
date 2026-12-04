@@ -547,6 +547,9 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
 
     private void checkApproach(long at) {
         if (!approachOn) return;
+        // 2.15.1：止まっているときは、前への接近を知らせない（コンビニの駐車場で、店の中の人や光に「前に近づいています」と
+        // 鳴っていた、2026-12-04 19:07）。止まっているときに近くへ来た人は、見張り（guard）が知らせる。
+        if (hud.stopped) return;
         java.util.List<Tracker.Track> list = hud.tracker.confirmedNow();
         int n = 0;
         for (Tracker.Track t : list) {
