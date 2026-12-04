@@ -455,7 +455,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (camera != null) camera.close();
         if (cabin != null) cabin.close();
         if (root != null && root.getParent() != null) windows.removeViewImmediate(root);
-        for (View v : new View[] {xmbWin, ball, menu}) {
+        for (View v : new View[] {xmbWin, ball, menu, updateCard}) {
             if (v != null && v.getParent() != null) windows.removeViewImmediate(v);
         }
         super.onDestroy();
@@ -992,6 +992,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                     cutEvents();
                     queueTom();
                     upload();
+                    checkUpdate();
                 }
             });
         }
@@ -1091,6 +1092,125 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             }
         }
         if (sent > 0) Health.event("COURIER sent " + sent);
+    }
+
+    // ---- 自動更新（所長の希望、2026-12-04）：届いたら画面にお知らせ、押したら入れ替える ----
+
+    private volatile UpdateInfo updateReady;
+    private File updateApk;
+    private OwnLayout updateCard;
+    private TextView updateTitle, updateGo;
+    private long updateLaterUntil;
+
+    /** 受け取り口に新しい版があれば、落として確かめ、画面にお知らせを出す。 */
+    private void checkUpdate() {
+        String hub = prefs.getString(HUB, "");
+        String[] p = hub.split(" ");
+        if (p.length != 2 || updateReady != null) return;
+        try {
+            UpdateInfo info = UpdateInfo.fetch(p[0], p[1]);
+            int now = (int) getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
+            if (info == null || !info.newerThan(now)) return;
+            File dir = getExternalFilesDir("update");
+            if (dir == null) return;
+            File[] old = dir.listFiles();
+            if (old != null) for (File f : old) f.delete();
+            File apk = new File(dir, "app-" + info.versionCode + ".apk");
+            if (!info.download(p[0], p[1], apk)) {
+                Health.event("UPDATE download bad");
+                return;
+            }
+            String why = AppUpdater.check(this, apk, info.versionCode);
+            if (why != null) {
+                apk.delete();
+                Health.event("UPDATE rejected " + why);
+                return;
+            }
+            updateApk = apk;
+            updateReady = info;
+            Health.event("UPDATE ready " + info.versionName);
+            handler.post(new Runnable() { @Override public void run() { showUpdateCard(); } });
+        } catch (Exception e) {
+            Health.event("UPDATE check failed " + e.getClass().getSimpleName());
+        }
+    }
+
+    /** 画面の上の真ん中に「更新が届きました」。［更新する］は止まっているときだけ押せる。 */
+    private void showUpdateCard() {
+        if (updateReady == null || SystemClock.elapsedRealtime() < updateLaterUntil) return;
+        if (updateCard == null) {
+            updateCard = new OwnLayout(this, touches);
+            updateCard.setOrientation(LinearLayout.VERTICAL);
+            updateCard.setPadding(dp(18), dp(14), dp(18), dp(14));
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setColor((skin.top & 0x00FFFFFF) | 0xF5000000);
+            bg.setStroke(dp(1), skin.accent);
+            bg.setCornerRadius(dp(20));
+            updateCard.setBackground(bg);
+            updateTitle = label("", 18, skin.text);
+            updateCard.addView(updateTitle);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.END);
+            TextView later = label("あとで", 16, skin.sub);
+            later.setPadding(dp(18), dp(10), dp(18), dp(10));
+            later.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    updateLaterUntil = SystemClock.elapsedRealtime() + 60 * 60 * 1000L;
+                    hideUpdateCard();
+                }
+            });
+            updateGo = label("更新する", 16, skin.accent);
+            updateGo.setTypeface(Typeface.DEFAULT_BOLD);
+            updateGo.setPadding(dp(18), dp(10), dp(18), dp(10));
+            updateGo.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { startUpdate(); }
+            });
+            row.addView(later);
+            row.addView(updateGo);
+            updateCard.addView(row, new LinearLayout.LayoutParams(FILL, LinearLayout.LayoutParams.WRAP_CONTENT));
+            WindowManager.LayoutParams lp = params(1920 / 2 - dp(260), dp(16), dp(520), LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setTitle("DashboardUpdate");
+            windows.addView(updateCard, lp);
+        }
+        updateCard.setVisibility(View.VISIBLE);
+        refreshUpdateCard.run();
+    }
+
+    private final Runnable refreshUpdateCard = new Runnable() {
+        @Override public void run() {
+            if (updateCard == null || updateCard.getVisibility() != View.VISIBLE || updateReady == null) return;
+            boolean parked = pane == null || pane.stopped();
+            String notes = updateReady.notes.isEmpty() ? "" : "\n" + updateReady.notes;
+            set(updateTitle, "更新が届きました（" + updateReady.versionName + "）" + notes);
+            updateGo.setEnabled(parked);
+            updateGo.setAlpha(parked ? 1f : 0.4f);
+            updateGo.setText(parked ? "更新する" : "停車中に更新できます");
+            handler.postDelayed(this, 2000);
+        }
+    };
+
+    private void hideUpdateCard() {
+        handler.removeCallbacks(refreshUpdateCard);
+        if (updateCard != null) updateCard.setVisibility(View.GONE);
+    }
+
+    private void startUpdate() {
+        if (updateApk == null || !(pane == null || pane.stopped())) return;
+        set(updateTitle, "更新しています… 少しのあいだ画面が消えます");
+        updateGo.setEnabled(false);
+        final File apk = updateApk;
+        courier.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    AppUpdater.install(OverlayService.this, apk);
+                } catch (Exception e) {
+                    Health.error("update install", e);
+                    handler.post(new Runnable() {
+                        @Override public void run() { set(updateTitle, "更新できませんでした。Mac から入れます"); }
+                    });
+                }
+            }
+        });
     }
 
     private void readHealth() {
