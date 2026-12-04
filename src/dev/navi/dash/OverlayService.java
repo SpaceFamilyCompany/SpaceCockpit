@@ -455,7 +455,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         if (camera != null) camera.close();
         if (cabin != null) cabin.close();
         if (root != null && root.getParent() != null) windows.removeViewImmediate(root);
-        for (View v : new View[] {xmbWin, ball, menu, updateCard}) {
+        for (View v : new View[] {xmbWin, ball, menu, updateCard, edgeLeft, edgeRight}) {
             if (v != null && v.getParent() != null) windows.removeViewImmediate(v);
         }
         super.onDestroy();
@@ -494,6 +494,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         addXmbWindow();
         addBall();
         addMenu();
+        addEdges();
     }
 
     // ---- 進化型クロスメディアバー（2026-12-03、所長と試作で決めた「取っ手型」） ----
@@ -556,6 +557,49 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             lp.y = top ? barY : barY - extra;
         }
         windows.updateViewLayout(xmbWin, lp);
+    }
+
+    // ---- 画面の端から真ん中へ滑らせると HUD に戻る（所長の希望、2026-12-04） ----
+    // Googleマップや設定を開いているあいだだけ、左右の端に見えない細い帯を出す。帯の上で内側へ60dp以上滑らせたら、HUD を開く。
+
+    private View edgeLeft, edgeRight;
+
+    private void addEdges() {
+        edgeLeft = edge(true);
+        edgeRight = edge(false);
+    }
+
+    private View edge(final boolean left) {
+        View v = new View(this);
+        v.setContentDescription(left ? "左の端：内側へ滑らせると HUD に戻る" : "右の端：内側へ滑らせると HUD に戻る");
+        v.setOnTouchListener(new View.OnTouchListener() {
+            private float downX;
+            private boolean fired;
+            @Override public boolean onTouch(View view, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = e.getRawX();
+                        fired = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = (e.getRawX() - downX) * (left ? 1 : -1);
+                        if (!fired && dx > dp(60)) {
+                            fired = true;
+                            Health.event("EDGE back to HUD");
+                            startActivity(new Intent(OverlayService.this, SoloActivity.class)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+                        }
+                        return true;
+                    default:
+                        return true;
+                }
+            }
+        });
+        WindowManager.LayoutParams lp = params(left ? 0 : 1920 - dp(18), 0, dp(18), 720);
+        lp.setTitle(left ? "DashboardEdgeL" : "DashboardEdgeR");
+        v.setVisibility(View.GONE);
+        windows.addView(v, lp);
+        return v;
     }
 
     private void addBall() {
@@ -733,6 +777,11 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         boolean back = state.solo() && mode == PanelState.Mode.HIDDEN;
         ballText.setText(back ? "HUD" : "DASH");
         ball.setVisibility(back || (mode != PanelState.Mode.HIDDEN && !state.solo()) ? View.VISIBLE : View.GONE);
+        // ほかのアプリ（地図・設定）を開いているあいだだけ、端の帯を出す。
+        if (edgeLeft != null) {
+            edgeLeft.setVisibility(back ? View.VISIBLE : View.GONE);
+            edgeRight.setVisibility(back ? View.VISIBLE : View.GONE);
+        }
         menuLeft.setText(full ? "左をしまう" : "左を開く");
         showCameraButtons();
     }
