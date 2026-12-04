@@ -20,7 +20,7 @@ import java.util.Arrays;
  * 届いた更新を確かめて、入れ替える。専用機（端末の管理者）なので、確認の画面なしで入れ替えられる。
  * 入れ替えるのは、所長が画面の［更新する］を押したときだけ（止まっているときしか押せない）。
  */
-final class AppUpdater {
+public final class AppUpdater {
     static final String DONE = "dev.navi.dash.UPDATE_DONE";
 
     private AppUpdater() { }
@@ -80,7 +80,7 @@ final class AppUpdater {
     }
 
     /** 入れ替えの結果。失敗したときだけ届く（成功するとアプリが入れ替わる）。 */
-    static final class Result extends BroadcastReceiver {
+    public static final class Result extends BroadcastReceiver {
         @Override public void onReceive(Context c, Intent i) {
             int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
@@ -88,8 +88,8 @@ final class AppUpdater {
         }
     }
 
-    /** 入れ替わったあと、単体版を開き直す。 */
-    static final class Replaced extends BroadcastReceiver {
+    /** 入れ替わったあと、単体版を開き直す。Android が作るので public にする（2.13.4 では作れずに落ちた）。 */
+    public static final class Replaced extends BroadcastReceiver {
         @Override public void onReceive(Context c, Intent i) {
             Health.event("UPDATE replaced");
             c.startActivity(new Intent(c, SoloActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
