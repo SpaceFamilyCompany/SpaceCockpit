@@ -635,10 +635,13 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         hud.seeLeft = Float.isNaN(lane.seenLeft) ? Float.NaN : (lane.seenLeft * sx - off) / vw;
         hud.seeRight = Float.isNaN(lane.seenRight) ? Float.NaN : (lane.seenRight * sx - off) / vw;
         hud.laneOffset = lane.offset();
-        boolean quiet = still || hold || (blinker != null && blinker.active(now));
+        // 2.15 の直し（東京の湾岸の高架、2026-12-04）：カーブや合流では片方の線が見えなくなり、残った線だけで「寄っている」と
+        // 思い違いをしていた（8件ほぼすべて）。左右の線がどちらも見えているときだけ知らせる。
+        boolean bothLines = !Float.isNaN(lane.seenLeft) && !Float.isNaN(lane.seenRight);
+        boolean quiet = still || hold || !bothLines || (blinker != null && blinker.active(now));
         int shown = quiet ? 0 : level;
         if (shown != hud.laneLevel) {
-            if (shown > 0 || hud.laneLevel > 0) Health.event("LANE level=" + level + (still ? " quiet (stopped)" : hold ? " quiet (starting)" : quiet ? " quiet (blinker)" : "")
+            if (shown > 0 || hud.laneLevel > 0) Health.event("LANE level=" + level + (still ? " quiet (stopped)" : hold ? " quiet (starting)" : !bothLines ? " quiet (one line)" : quiet ? " quiet (blinker)" : "")
                     + (hud.radarFull ? "" : " (radar small)"));
             if (trace != null && shown > 0) trace.lane(System.currentTimeMillis(), shown);
         }

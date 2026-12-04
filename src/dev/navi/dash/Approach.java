@@ -14,6 +14,25 @@ final class Approach {
     static final float MAX_M = 25;
     /** 近づく速さが、これ（m/秒）より遅いときは見ない（距離の揺れで鳴らないように）。 */
     static final float MIN_CLOSING = 2.5f;
+    /**
+     * 2.15 の直し（東京の渋滞の録画から、2026-12-04）：
+     * ・ノロノロ（近づく速さが毎秒3.5m＝時速12.6km 未満）では知らせない。渋滞で前の車に寄るたびに鳴っていた。
+     * ・自分の車線の真ん中寄り（0.4車線以内）だけを見る。となりの車線の大きいトラックで鳴っていた。
+     */
+    static final float JAM_CLOSING = 3.5f, AHEAD_HALF = 0.4f;
+    /** 続けて何回、近づいていると見えたら知らせるか（1回だけの距離のぶれで鳴らさない）。 */
+    static final int HOLD = 2;
+    private final float minClosing, aheadHalf;
+    private final int hold;
+
+    Approach() { this(JAM_CLOSING, AHEAD_HALF, HOLD); }
+
+    /** 比べるため（録画で前の決まりと今の決まりを比べる）。 */
+    Approach(float minClosing, float aheadHalf, int hold) {
+        this.minClosing = minClosing;
+        this.aheadHalf = aheadHalf;
+        this.hold = hold;
+    }
     /** ぶつかるまでの時間（秒）。これより短ければ危険（ピピピ）、注意（ピピ）。 */
     static final float DANGER_S = 1.6f, CAUTION_S = 2.8f;
     /** 近づく速さは、この時間（ミリ秒）より前の距離と比べて出す。 */
@@ -22,6 +41,7 @@ final class Approach {
 
     private static final class Memo {
         float meters = Float.NaN, lane;
+        int hits;
         final float[] histM = new float[16];
         final long[] histT = new long[16];
         int n;
@@ -50,7 +70,7 @@ final class Approach {
             m.histM[k] = m.meters;
             m.histT[k] = now;
             m.n++;
-            if (Math.abs(m.lane) >= Radar.OWN_HALF || m.meters > MAX_M) continue;
+            if (Math.abs(m.lane) >= aheadHalf || m.meters > MAX_M) continue;
             // SPAN_MS より前の、いちばん新しい記録と比べる。
             float before = Float.NaN;
             long at = 0;
@@ -60,9 +80,10 @@ final class Approach {
             }
             if (Float.isNaN(before) || now - at > SPAN_MS * 2) continue;
             float closing = (before - m.meters) / ((now - at) / 1000f);
-            if (closing < MIN_CLOSING) continue;
-            float ttc = m.meters / closing;
+            float ttc = closing < minClosing ? Float.POSITIVE_INFINITY : m.meters / closing;
             int l = ttc < DANGER_S ? Alarm.DANGER : ttc < CAUTION_S ? Alarm.WARNING : 0;
+            m.hits = l > 0 ? m.hits + 1 : 0;
+            if (m.hits < hold) continue;
             if (l > level) { level = l; lastTtc = ttc; }
         }
         for (Iterator<Memo> it = memos.values().iterator(); it.hasNext(); ) {
