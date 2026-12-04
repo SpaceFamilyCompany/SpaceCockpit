@@ -1011,7 +1011,13 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         File f = eventsFile(), box = outbox();
         if (f == null || box == null || !f.isFile()) return;
         java.util.List<String> keep = new java.util.ArrayList<>();
-        File[] segs = DriveCamera.pickStore(this).dir().listFiles();
+        // 録画は SDカードにも本体にもありうる（エンジン直後は本体）。両方から探す。
+        java.util.List<File> all = new java.util.ArrayList<>();
+        for (File d : getExternalFilesDirs("drive")) {
+            File[] l = d == null ? null : d.listFiles();
+            if (l != null) all.addAll(java.util.Arrays.asList(l));
+        }
+        File[] segs = all.toArray(new File[0]);
         long now = System.currentTimeMillis();
         try {
             for (String line : java.nio.file.Files.readAllLines(f.toPath())) {

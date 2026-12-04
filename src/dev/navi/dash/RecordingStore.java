@@ -25,10 +25,18 @@ class RecordingStore {
 
     RecordingStore(File dir) { this(dir, MAX_BYTES); }
 
-    RecordingStore(File dir, long max) {
+    private final boolean sd;
+
+    RecordingStore(File dir, long max) { this(dir, max, false); }
+
+    RecordingStore(File dir, long max, boolean sd) {
         this.dir = dir;
         this.max = max;
+        this.sd = sd;
     }
+
+    /** SDカードに置いているか。 */
+    boolean onSd() { return sd; }
 
     File dir() { return dir; }
 

@@ -49,7 +49,8 @@ class DriveCamera {
     private final Handler handler;
     private final Listener listener;
     private final CameraManager manager;
-    private final RecordingStore store;
+    private RecordingStore store;
+    private final Context appContext;
     /** 車内カメラか。ファイル名に -in を付け、向きは前のカメラと同じに扱う。 */
     private final boolean cabin;
     /** 車内のカメラを上下逆に取り付けたとき、録画を180度回して残す。次に開いたときから効く。 */
@@ -80,8 +81,9 @@ class DriveCamera {
         this.handler = handler;
         this.listener = listener;
         manager = context.getSystemService(CameraManager.class);
+        appContext = context.getApplicationContext();
         store = pickStore(context);
-        android.util.Log.i("DriveCamera", "recordings in " + store.dir());
+        Health.event("RECORD dir " + (store.onSd() ? "sd" : "internal"));
     }
 
     /**
@@ -92,9 +94,13 @@ class DriveCamera {
         File[] all = context.getExternalFilesDirs("drive");
         for (File f : all) {
             if (f == null) continue;
-            if (android.os.Environment.isExternalStorageRemovable(f)
-                    && android.os.Environment.MEDIA_MOUNTED.equals(android.os.Environment.getExternalStorageState(f))) {
-                return new RecordingStore(f, RecordingStore.SD_MAX_BYTES);
+            try {
+                if (android.os.Environment.isExternalStorageRemovable(f)
+                        && android.os.Environment.MEDIA_MOUNTED.equals(android.os.Environment.getExternalStorageState(f))) {
+                    return new RecordingStore(f, RecordingStore.SD_MAX_BYTES, true);
+                }
+            } catch (IllegalArgumentException e) {
+                // まだ認識されていない場所（SDカードの準備中）。本体を使い、次のファイルで選び直す。
             }
         }
         File base = context.getExternalFilesDir("drive");
@@ -269,6 +275,15 @@ class DriveCamera {
     private File newFile(File current) { return newFile(current, segment() * 2); }
 
     private File newFile(File current, long need) {
+        // 車のエンジンをかけた直後は、SDカードがまだ使えず本体に書き始めることがある（2026-12-04、東京を走った1時間が
+        // 本体の4GBに入って上書きされかけた）。新しいファイルを作るたびに選び直し、SDカードが使えるようになったら移る。
+        if (!store.onSd()) {
+            RecordingStore again = pickStore(appContext);
+            if (again.onSd()) {
+                store = again;
+                Health.event("RECORD dir sd (late mount)");
+            }
+        }
         if (!store.ready()) return null;
         SimpleDateFormat stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US);
         File file = store.file(stamp.format(new Date()) + (cabin ? "-in" : ""));
