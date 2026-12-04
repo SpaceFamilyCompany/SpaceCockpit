@@ -1038,10 +1038,11 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             courier.execute(new Runnable() {
                 @Override public void run() {
                     takeHub();
+                    // 更新の確認は小さいので先に。大きい送りもので、お知らせが遅れないように。
+                    checkUpdate();
                     cutEvents();
                     queueTom();
                     upload();
-                    checkUpdate();
                 }
             });
         }
@@ -1101,9 +1102,17 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         File list = new File(dir, ".queued");
         java.util.Set<String> done = new java.util.HashSet<>();
         try {
-            if (list.isFile()) done.addAll(java.nio.file.Files.readAllLines(list.toPath()));
             File[] all = dir.listFiles();
             if (all == null) return;
+            // はじめて動いたときは、それまでにたまっていた分は送らない（テザリングで大量に送らないため）。これから見つけた分だけ送る。
+            if (!list.isFile()) {
+                try (java.io.FileWriter w = new java.io.FileWriter(list)) {
+                    for (File t : all) w.write(t.getName() + "\n");
+                }
+                Health.event("COURIER tom backlog skipped " + all.length);
+                return;
+            }
+            done.addAll(java.nio.file.Files.readAllLines(list.toPath()));
             long now = System.currentTimeMillis();
             try (java.io.FileWriter w = new java.io.FileWriter(list, true)) {
                 for (File t : all) {
