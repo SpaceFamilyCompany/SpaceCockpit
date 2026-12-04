@@ -35,6 +35,8 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         void onDoubleTap();
         /** レーダーをダブルタップした。次のスキンにする。 */
         void onSkinNext();
+        /** 知らせを出した（注意・危険・標識など）。録画のその場面を、Mac mini へ送る印にする。 */
+        void onEvent(int kind);
         /** 車内のカメラが上下逆に付いていると分かった。向きを覚えて、録画も直す。 */
         void onCabinFlip(boolean flip);
         /** 止まっているときに、車の近くに人が来た。still は、そのときの映像全体。 */
@@ -456,6 +458,9 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
         hud.tomOut = null;
     }
 
+    /** 止まっていると見ているか（大きい録画を送ってよいかに使う）。 */
+    boolean stopped() { return hud.stopped; }
+
     void setTom(TomBubble tom) {
         hud.tomOut = tom;
         hud.invalidate();
@@ -508,6 +513,7 @@ class CameraPane extends FrameLayout implements TextureView.SurfaceTextureListen
                 hud.noticeUntil = SystemClock.elapsedRealtime() + Notifier.SHOW_MS;
                 hud.invalidate();
                 Health.event("NOTICE kind=" + kind + " " + text);
+                listener.onEvent(kind);
             }
         });
         return notifier;

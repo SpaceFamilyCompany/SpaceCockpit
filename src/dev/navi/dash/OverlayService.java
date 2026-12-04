@@ -387,6 +387,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         startLocation();
         weather.start();
         handler.post(this);
+        handler.postDelayed(courierTick, 2 * 60 * 1000L);
     }
 
     @Override
@@ -445,6 +446,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
         Health.event("OVERLAY stop");
         Health.source(null);
         handler.removeCallbacksAndMessages(null);
+        courier.shutdown();
         if (weather != null) weather.stop();
         locations.removeUpdates(this);
         if (probe != null) unregisterReceiver(probe);
@@ -761,6 +763,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             @Override public void onTom(android.graphics.Bitmap still) { keepTom(still); }
             @Override public void onGuard(android.graphics.Bitmap still) { keepGuard(still); }
             @Override public void onDoubleTap() { toggleFull(); }
+            @Override public void onEvent(int kind) { markEvent(kind); }
             @Override public void onSkinNext() {
                 int next = (prefs.getInt(HUD_SKIN, 0) + 1) % CameraHud.SKINS;
                 prefs.edit().putInt(HUD_SKIN, next).apply();
@@ -937,12 +940,157 @@ public class OverlayService extends Service implements LocationListener, Runnabl
                     copy.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, s);
                     TomShots.trim(out.getParentFile(), TomShots.MAX_BYTES);
                     Health.event("TOM still saved");
+                    // トムくんは、見つけたらすぐ Mac mini（トムくんスタジオ）へ。
+                    queueTom();
+                    sendNow();
                 } catch (java.io.IOException e) {
                     Health.error("tom still", e);
                 }
                 copy.recycle();
             }
         }).start();
+    }
+
+    // ---- 録画を Mac mini へ運ぶ（所長の希望、2026-12-04） ----
+    // 走っている間は、知らせが出た場面の前後10秒だけ。トムくんは見つけたらすぐ。1時間ごとにまとめて送る。
+    // 送り先は Tailscale の中の Mac mini の受け取り口。URLと合言葉は、パソコンから config/hub.txt で渡す（秘密なので、Gitやログに出さない）。
+
+    static final String HUB = "hub";
+    static final long COURIER_MS = 60 * 60 * 1000L;
+    private final java.util.concurrent.ExecutorService courier = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    private File eventsFile() {
+        File dir = getExternalFilesDir("events");
+        return dir == null ? null : new File(dir, "pending.txt");
+    }
+
+    private File outbox() { return getExternalFilesDir("outbox"); }
+
+    private void markEvent(final int kind) {
+        final long now = System.currentTimeMillis();
+        courier.execute(new Runnable() {
+            @Override public void run() {
+                File f = eventsFile();
+                if (f == null) return;
+                String key = kind >= Notifier.DANGER ? "danger" : kind >= Notifier.CAUTION ? "caution" : "notice";
+                try (java.io.FileWriter w = new java.io.FileWriter(f, true)) {
+                    w.write(now + " " + key + "\n");
+                } catch (java.io.IOException e) {
+                    Health.error("event mark", e);
+                }
+            }
+        });
+    }
+
+    /** 1時間ごと（起動して2分後から）。場面を切り出して、送る。 */
+    private final Runnable courierTick = new Runnable() {
+        @Override public void run() {
+            handler.postDelayed(this, COURIER_MS);
+            courier.execute(new Runnable() {
+                @Override public void run() {
+                    takeHub();
+                    cutEvents();
+                    queueTom();
+                    upload();
+                }
+            });
+        }
+    };
+
+    private void sendNow() {
+        courier.execute(new Runnable() { @Override public void run() { upload(); } });
+    }
+
+    private void takeHub() {
+        String v = HandOff.take(this, "hub.txt", "https?://[A-Za-z0-9.:\\[\\]_-]+(/[A-Za-z0-9._/-]*)? [A-Za-z0-9_-]{16,128}");
+        if (v != null) prefs.edit().putString(HUB, v).apply();
+    }
+
+    private void cutEvents() {
+        File f = eventsFile(), box = outbox();
+        if (f == null || box == null || !f.isFile()) return;
+        java.util.List<String> keep = new java.util.ArrayList<>();
+        File[] segs = DriveCamera.pickStore(this).dir().listFiles();
+        long now = System.currentTimeMillis();
+        try {
+            for (String line : java.nio.file.Files.readAllLines(f.toPath())) {
+                String[] p = line.trim().split(" ");
+                if (p.length < 2) continue;
+                long at = Long.parseLong(p[0]);
+                File seg = Courier.segmentFor(segs, at);
+                if (seg == null) continue;   // 録画がない（古くて消えた）場面は、あきらめる
+                if (!Courier.ready(at, now, RecordingStore.WRITING.contains(seg))) {
+                    keep.add(line);
+                    continue;
+                }
+                long start = Courier.startOf(seg.getName());
+                String name = Courier.eventName(at, p[1]);
+                File clip = new File(box, name);
+                if (ClipCutter.cut(seg, at - start - Courier.BEFORE_S * 1000L, at - start + Courier.AFTER_S * 1000L, clip)) {
+                    Courier.addJob(box, clip, Courier.EVENT, name, true);
+                }
+            }
+            java.nio.file.Files.write(f.toPath(), keep);
+            int dropped = Courier.trim(box, Courier.OUTBOX_MAX);
+            if (dropped > 0) Health.event("COURIER dropped " + dropped);
+        } catch (Exception e) {
+            Health.error("cut events", e);
+        }
+    }
+
+    /** トムくんのフォルダの、まだ並べていない写真と動画を並べる。動画は書き終わってから（90秒たってから）。 */
+    private void queueTom() {
+        File dir = getExternalFilesDir("tom"), box = outbox();
+        if (dir == null || box == null) return;
+        File list = new File(dir, ".queued");
+        java.util.Set<String> done = new java.util.HashSet<>();
+        try {
+            if (list.isFile()) done.addAll(java.nio.file.Files.readAllLines(list.toPath()));
+            File[] all = dir.listFiles();
+            if (all == null) return;
+            long now = System.currentTimeMillis();
+            try (java.io.FileWriter w = new java.io.FileWriter(list, true)) {
+                for (File t : all) {
+                    String n = t.getName();
+                    if (n.startsWith(".") || done.contains(n)) continue;
+                    if (n.endsWith(".mp4") && now - t.lastModified() < 90_000) continue;
+                    Courier.addJob(box, t, Courier.TOM, n, false);
+                    w.write(n + "\n");
+                }
+            }
+        } catch (Exception e) {
+            Health.error("queue tom", e);
+        }
+    }
+
+    private void upload() {
+        String hub = prefs.getString(HUB, "");
+        File box = outbox();
+        if (hub.isEmpty() || box == null) return;
+        String[] p = hub.split(" ");
+        if (p.length != 2) return;
+        android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+        android.net.NetworkCapabilities caps = cm == null ? null : cm.getNetworkCapabilities(cm.getActiveNetwork());
+        if (caps == null) return;
+        boolean wifi = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
+        boolean parked = pane == null || pane.stopped();
+        int sent = 0;
+        for (Courier.Job j : Courier.jobs(box)) {
+            if (!j.payload.isFile()) {
+                j.job.delete();
+                continue;
+            }
+            if (!Courier.allowed(j.kind, wifi, parked)) continue;
+            try {
+                if (!Uploader.send(p[0], p[1], j.payload, j.kind, j.name)) break;
+                Courier.done(j);
+                sent++;
+            } catch (java.io.IOException e) {
+                Health.event("COURIER offline " + e.getClass().getSimpleName());
+                break;   // つながらないときは、次の回に
+            }
+        }
+        if (sent > 0) Health.event("COURIER sent " + sent);
     }
 
     private void readHealth() {
