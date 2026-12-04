@@ -1259,7 +1259,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             boolean parked = pane == null || pane.stopped();
             String notes = updateReady.notes.isEmpty() ? "" : "\n" + updateReady.notes;
             set(updateTitle, "更新が届きました（" + updateReady.versionName + "）" + notes);
-            updateGo.setEnabled(parked);
+            // 押せないようにはしない（押したら理由を出す）。渋滞で止まる・動くが入れ替わると、押した瞬間に消えて分かりにくいため。
             updateGo.setAlpha(parked ? 1f : 0.4f);
             updateGo.setText(parked ? "更新する" : "停車中に更新できます");
             handler.postDelayed(this, 2000);
@@ -1272,7 +1272,16 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     }
 
     private void startUpdate() {
-        if (updateApk == null || !(pane == null || pane.stopped())) return;
+        boolean parked = pane == null || pane.stopped();
+        Health.event("UPDATE tap parked=" + parked + " apk=" + (updateApk != null));
+        if (updateApk == null) {
+            set(updateTitle, "更新のファイルがありません。次の確認を待ちます");
+            return;
+        }
+        if (!parked) {
+            set(updateTitle, "走行中なので更新しません。止まってから押してください");
+            return;
+        }
         set(updateTitle, "更新しています… 少しのあいだ画面が消えます");
         updateGo.setEnabled(false);
         final File apk = updateApk;
