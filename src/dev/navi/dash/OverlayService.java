@@ -1037,19 +1037,32 @@ public class OverlayService extends Service implements LocationListener, Runnabl
             handler.postDelayed(this, COURIER_MS);
             courier.execute(new Runnable() {
                 @Override public void run() {
-                    takeHub();
-                    // 更新の確認は小さいので先に。大きい送りもので、お知らせが遅れないように。
-                    checkUpdate();
-                    cutEvents();
-                    queueTom();
-                    upload();
+                    // 運ぶ係のどこで失敗しても、アプリ（HUD）は落とさない（2.13.5 では権限がなくて落ちた）。
+                    try {
+                        takeHub();
+                        // 更新の確認は小さいので先に。大きい送りもので、お知らせが遅れないように。
+                        checkUpdate();
+                        cutEvents();
+                        queueTom();
+                        upload();
+                    } catch (RuntimeException e) {
+                        Health.error("courier", e);
+                    }
                 }
             });
         }
     };
 
     private void sendNow() {
-        courier.execute(new Runnable() { @Override public void run() { upload(); } });
+        courier.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    upload();
+                } catch (RuntimeException e) {
+                    Health.error("courier send", e);
+                }
+            }
+        });
     }
 
     private void takeHub() {
