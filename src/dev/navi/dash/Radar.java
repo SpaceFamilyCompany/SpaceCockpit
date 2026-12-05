@@ -39,4 +39,53 @@ final class Radar {
         float b = Math.max(FAR_BOTTOM, Math.min(1, bottom));
         return (1 - b) / (1 - FAR_BOTTOM);
     }
+
+    // ---- メートルで出す計算（#7）。まだ画面にはつないでいない。距離は目安で、安全の判断に使わない ----
+
+    /** 車の幅の仮定（m）。軽自動車は約1.48m。 */
+    static final float VEHICLE_WIDTH_M = 1.7f;
+    /** 足元から出した距離と、幅から出した距離が、この倍率より食い違ったら、幅のほうを使う。 */
+    static final float DISAGREE = 1.5f;
+    /** 足元が地平線より上、または地平線にほぼ重なるときに返す、いちばん遠い距離（m）。 */
+    static final float FAR_M = 200;
+
+    /** 縦の焦点距離（映像の高さを1とした値）。 */
+    static float focal(float fovDeg) {
+        return (float) (0.5 / Math.tan(Math.toRadians(fovDeg) / 2));
+    }
+
+    /**
+     * 足元の高さから距離（m）を出す。平らな地面を仮定する。
+     * @param bottom  足元の高さ（映像の上からの割合）
+     * @param camH    カメラの地面からの高さ（m）
+     * @param vFovDeg 縦の画角（度）
+     * @param horizon 地平線が映る高さ（映像の上からの割合）
+     */
+    static float distanceFromFoot(float bottom, float camH, float vFovDeg, float horizon) {
+        float dy = bottom - horizon;
+        if (dy <= 0) return FAR_M;
+        return Math.min(FAR_M, camH * focal(vFovDeg) / dy);
+    }
+
+    /** 向き（度）。真ん中が0度、右がプラス。実際の横の画角から、角度で出す。 */
+    static float bearing(float centerX, float hFovDeg) {
+        float x = Math.max(0, Math.min(1, centerX));
+        return (float) Math.toDegrees(Math.atan((x - 0.5f) / focal(hFovDeg)));
+    }
+
+    /** 車の幅から距離（m）を出す。幅は映像の幅に対する割合。 */
+    static float distanceFromWidth(float widthFrac, float hFovDeg, float vehicleWidthM) {
+        if (widthFrac <= 0) return FAR_M;
+        return Math.min(FAR_M, vehicleWidthM * focal(hFovDeg) / widthFrac);
+    }
+
+    /**
+     * 車の距離。足元から出した値と幅から出した値が大きく食い違うときは、
+     * 坂や揺れで地平線がずれたと見て、幅のほうを使う。
+     */
+    static float vehicleDistance(float foot, float byWidth) {
+        float hi = Math.max(foot, byWidth), lo = Math.min(foot, byWidth);
+        if (lo <= 0 || hi / lo > DISAGREE) return byWidth;
+        return foot;
+    }
 }

@@ -19,6 +19,19 @@ public class RadarTest {
         check("少し先の正面は黄", Radar.zone(5, 0.4f) == Radar.CAUTION);
         check("近くても横は赤にしない", Radar.zone(20, 0.1f) == Radar.CAUTION && Radar.zone(40, 0.1f) == Radar.CLEAR);
         check("遠くは何もなし", Radar.zone(0, 0.8f) == Radar.CLEAR);
+        // メートルで出す計算（#7）
+        float h = 1.2f, v = 50, hf = 90, hor = 0.45f;
+        check("地平線のすぐ下は遠い", Radar.distanceFromFoot(0.46f, h, v, hor) > 50);
+        check("地平線より上は、いちばん遠い", Radar.distanceFromFoot(0.3f, h, v, hor) == Radar.FAR_M);
+        check("真下に近いほど近い", Radar.distanceFromFoot(0.95f, h, v, hor) < Radar.distanceFromFoot(0.7f, h, v, hor));
+        check("距離は高さに比例する", Math.abs(Radar.distanceFromFoot(0.8f, 2.4f, v, hor) / Radar.distanceFromFoot(0.8f, 1.2f, v, hor) - 2) < 1e-4);
+        check("画角90度の端は45度", Math.abs(Radar.bearing(1, 90) - 45) < 1e-3 && Math.abs(Radar.bearing(0, 90) + 45) < 1e-3);
+        check("真ん中は0度、画角が狭いと端も小さい", Radar.bearing(0.5f, 60) == 0 && Radar.bearing(1, 60) < 45 && Radar.bearing(1, 60) > 0);
+        float w = Radar.distanceFromWidth(0.1f, hf, Radar.VEHICLE_WIDTH_M);
+        check("幅からの距離：画角90度で幅10%なら8.5m", Math.abs(w - 8.5f) < 1e-3);
+        check("幅が広いほど近い", Radar.distanceFromWidth(0.2f, hf, 1.7f) < w);
+        check("食い違いが小さければ、足元の値", Radar.vehicleDistance(10, 12) == 10);
+        check("食い違いが大きければ、幅の値", Radar.vehicleDistance(30, 10) == 10 && Radar.vehicleDistance(10, 30) == 30);
         System.out.println(n + "項目すべて合格");
     }
 }
