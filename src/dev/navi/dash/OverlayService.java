@@ -1005,7 +1005,7 @@ public class OverlayService extends Service implements LocationListener, Runnabl
     // 送り先は Tailscale の中の Mac mini の受け取り口。URLと合言葉は、パソコンから config/hub.txt で渡す（秘密なので、Gitやログに出さない）。
 
     static final String HUB = "hub";
-    static final long COURIER_MS = 60 * 60 * 1000L;
+    static final long COURIER_MS = 30 * 60 * 1000L;
     private final java.util.concurrent.ExecutorService courier = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     private File eventsFile() {
